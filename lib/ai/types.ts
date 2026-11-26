@@ -9,6 +9,7 @@ export interface ChatRequest {
   messages: ChatMessage[];
   temperature?: number;
   maxTokens?: number;
+  think?: boolean;
 }
 
 export interface ChatResponse {

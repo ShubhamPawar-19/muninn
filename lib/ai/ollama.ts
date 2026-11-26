@@ -50,6 +50,9 @@ export class OllamaProvider implements LLMProvider {
         model: this.model,
         messages: request.messages,
         stream: false,
+        ...(request.think !== undefined
+          ? { think: request.think }
+          : {}),
         ...(Object.keys(options).length > 0 ? { options } : {}),
       }),
       signal: AbortSignal.timeout(120_000),
