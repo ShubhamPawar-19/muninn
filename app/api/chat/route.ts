@@ -1,9 +1,9 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { MessageRole } from "@prisma/client";
-
 import { prisma } from "@/lib/prisma";
 import { llm, type ChatMessage } from "@/lib/ai";
+import { inngest } from "@/lib/inngest/client";
 
 const DEV_USER_ID = "local-dev-user";
 
@@ -95,7 +95,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Persist the user's new message.
-    await prisma.message.create({
+    const userMessage = await prisma.message.create({
       data: {
         role: MessageRole.USER,
         content: message,
@@ -149,6 +149,23 @@ export async function POST(request: NextRequest) {
       where: { id: conversation.id },
       data: { updatedAt: new Date() },
     });
+
+    // Dispatch memory processing to Inngest.
+    try {
+      const { ids } = await inngest.send({
+        id: `memory-${userMessage.id}`,
+        name: "muninn/memory.process",
+        data: {
+          userId: user.id,
+          sourceMessageId: userMessage.id,
+        },
+      });
+
+      console.log("Muninn: memory job dispatched:", ids);
+    } catch (error) {
+      // Event dispatch failure must not break chat responses.
+      console.error("Muninn: failed to dispatch memory job:", error);
+    }
 
     return NextResponse.json({
       conversationId: conversation.id,
