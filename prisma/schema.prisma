@@ -22,10 +22,32 @@ enum ResearchStatus {
   FAILED
 }
 
+enum MemoryType {
+  FACT
+  EVENT
+  DECISION
+  PREFERENCE
+  GOAL
+}
+
+enum MemoryStatus {
+  ACTIVE
+  SUPERSEDED
+  RETRACTED
+}
+
+enum MemoryExtractionStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
 model User {
   id            String         @id @default(cuid())
   createdAt     DateTime       @default(now())
   conversations Conversation[]
+  memories      Memory[]
 }
 
 model Conversation {
@@ -48,10 +70,13 @@ model Message {
   content   String      @db.Text
   createdAt DateTime    @default(now())
 
+  memoryExtraction MemoryExtraction?
+
   conversationId String
   conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   researchRuns ResearchRun[]
+  memories     Memory[]
 
   @@index([conversationId, createdAt])
 }
@@ -88,4 +113,63 @@ model Source {
 
   @@unique([researchRunId, url])
   @@index([researchRunId])
+}
+
+model Memory {
+  id      String       @id @default(cuid())
+  type    MemoryType
+  status  MemoryStatus @default(ACTIVE)
+  content String       @db.Text
+
+  // Original evidence supporting this memory.
+  sourceQuote String? @db.Text
+
+  // Temporal information.
+  temporalText String?
+  occurredAt   DateTime?
+  validFrom    DateTime?
+  validTo      DateTime?
+
+  // Extraction confidence (0 to 1).
+  confidence Float?
+
+  // Ownership and provenance.
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  sourceMessageId String
+  sourceMessage   Message @relation(fields: [sourceMessageId], references: [id], onDelete: Cascade)
+
+  // Recording and modification timestamps.
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId, status, createdAt])
+  @@index([userId, type, createdAt])
+  @@index([occurredAt])
+  @@index([sourceMessageId])
+}
+
+model MemoryExtraction {
+  id     String                 @id @default(cuid())
+  status MemoryExtractionStatus @default(PENDING)
+
+  // Number of times extraction has been attempted.
+  attemptCount Int @default(0)
+
+  // Error details when extraction fails.
+  lastError String? @db.Text
+
+  // Processing timestamps.
+  startedAt   DateTime?
+  completedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // One extraction record per source message.
+  sourceMessageId String  @unique
+  sourceMessage   Message @relation(fields: [sourceMessageId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
 }
