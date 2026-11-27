@@ -1,0 +1,252 @@
+
+import { parseTemporalConstraint } from "./temporal";
+import type {
+  QueryUnderstanding,
+  SearchIntent,
+  RequiredSources,
+} from "./types";
+
+interface UnderstandQueryOptions {
+  referenceDate: Date;
+  timeZone: string;
+}
+
+const STOP_WORDS = new Set([
+  "what", "when", "where", "who", "which", "why", "how",
+  "did", "do", "does", "have", "has", "had",
+  "i", "we", "you", "me", "my", "our", "your",
+  "the", "a", "an", "is", "was", "were", "are",
+  "to", "for", "of", "in", "on", "at", "about",
+  "and", "or", "but", "with", "from", "by",
+  "tell", "show", "find", "remember", "recall",
+  "ask", "asked", "said", "discussed",
+  "last", "this", "next", "ago",
+]);
+
+const ENTITY_STOP_WORDS = new Set([
+  "what", "when", "where", "who", "why", "how",
+  "which", "tell", "show", "find", "explain",
+]);
+
+const TEMPORAL_PHRASES = [
+  /\btoday\b/gi,
+  /\byesterday\b/gi,
+  /\blast week\b/gi,
+  /\blast month\b/gi,
+  /\blast\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/gi,
+  /\b\d{1,2}\s+(january|february|march|april|may|june|july|august|september|october|november|december)(?:\s+\d{4})?\b/gi,
+  /\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:,?\s+\d{4})?\b/gi,
+];
+
+function removeTemporalExpressions(query: string): string {
+  return TEMPORAL_PHRASES.reduce(
+    (result, pattern) => result.replace(pattern, " "),
+    query
+  );
+}
+
+function classifyIntent(
+  query: string,
+  hasTemporalConstraint: boolean
+): SearchIntent {
+  const normalized = query.toLowerCase();
+
+  const historicalPatterns = [
+    /\bwhat did i ask\b/,
+    /\bwhat did we discuss\b/,
+    /\bwhat did i say\b/,
+    /\bwhat happened\b/,
+    /\bwhat did i decide\b/,
+    /\bdo you remember\b/,
+    /\brecall\b/,
+    /\bprevious conversation\b/,
+    /\bconversation history\b/,
+    /\bi asked you\b/,
+    /\bwe shortlisted\b/,
+    /\bwe selected\b/,
+    /\bwe chose\b/,
+    /\bwe compared\b/,
+    /\byou recommended\b/,
+  ];
+
+  if (historicalPatterns.some((pattern) => pattern.test(normalized))) {
+    return "HISTORICAL_RECALL";
+  }
+
+  if (hasTemporalConstraint) {
+    return "TEMPORAL_LOOKUP";
+  }
+
+  const factPatterns = [
+    /\bwhat is\b/,
+    /\bwhat are\b/,
+    /\bwhich\b/,
+    /\bwho is\b/,
+    /\bwhen did\b/,
+    /\bhow much\b/,
+    /\bhow many\b/,
+  ];
+
+  if (factPatterns.some((pattern) => pattern.test(normalized))) {
+    return "FACT_LOOKUP";
+  }
+
+  return "GENERAL_SEARCH";
+}
+
+function extractSearchTerms(query: string): string[] {
+  const cleaned = removeTemporalExpressions(query)
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s-]/gu, " ");
+
+  const terms = cleaned
+    .split(/\s+/)
+    .filter((word) => word.length > 1 && !STOP_WORDS.has(word));
+
+  return [...new Set(terms)];
+}
+
+function extractEntities(query: string): string[] {
+  const cleaned = removeTemporalExpressions(query);
+
+  const matches = cleaned.match(
+    /\b[A-Z][a-zA-Z0-9+#.-]*(?:\s+[A-Z][a-zA-Z0-9+#.-]*)*/g
+  );
+
+  return matches
+    ? [
+        ...new Set(
+          matches
+            .map((entity) => entity.trim())
+            .filter(
+              (entity) =>
+                !ENTITY_STOP_WORDS.has(entity.toLowerCase())
+            )
+        ),
+      ]
+    : [];
+}
+
+function determineRequiredSources(
+  query: string,
+  intent: SearchIntent
+): RequiredSources {
+  const normalized = query.toLowerCase();
+
+  const historicalReferencePatterns = [
+    /\bwhat did i ask\b/,
+    /\bwhat did we discuss\b/,
+    /\bwhat did i say\b/,
+    /\bwhat did i decide\b/,
+    /\bi asked you\b/,
+    /\bwe shortlisted\b/,
+    /\bwe selected\b/,
+    /\bwe chose\b/,
+    /\bwe compared\b/,
+    /\byou recommended\b/,
+    /\bprevious conversation\b/,
+    /\bconversation history\b/,
+    /\blast time\b/,
+    /\bthose options\b/,
+    /\bthe shortlist\b/,
+  ];
+
+  const personalMemoryPatterns = [
+    /\bmy goals?\b/,
+    /\bmy preferences?\b/,
+    /\bmy decisions?\b/,
+    /\bwhat do you remember about me\b/,
+    /\bwhat do you know about me\b/,
+  ];
+
+  const currentResearchPatterns = [
+    /\bcurrent\b/,
+    /\bcurrently\b/,
+    /\btoday\b/,
+    /\bright now\b/,
+    /\blatest\b/,
+    /\bchanged\b/,
+    /\bchange\b/,
+    /\bpricing\b/,
+    /\bprice\b/,
+    /\bcost\b/,
+    /\bshipped\b/,
+    /\bshipping\b/,
+    /\breleased\b/,
+    /\brelease\b/,
+    /\blaunched\b/,
+    /\blaunch\b/,
+    /\bupdated\b/,
+    /\bupdate\b/,
+    /\bstill correct\b/,
+    /\bsince then\b/,
+    /\bwhat's new\b/,
+    /\bwhat is new\b/,
+  ];
+
+  const needsConversationHistory =
+    intent === "HISTORICAL_RECALL" ||
+    historicalReferencePatterns.some((pattern) =>
+      pattern.test(normalized)
+    );
+
+  const needsMemories =
+    needsConversationHistory ||
+    intent === "TEMPORAL_LOOKUP" ||
+    personalMemoryPatterns.some((pattern) =>
+      pattern.test(normalized)
+    );
+
+  const needsCurrentResearch =
+    currentResearchPatterns.some((pattern) =>
+      pattern.test(normalized)
+    );
+
+  // A pure historical question should not trigger web research.
+  // Current-information requests and ordinary knowledge questions should.
+  const needsWeb =
+    needsCurrentResearch ||
+    (!needsConversationHistory &&
+      !personalMemoryPatterns.some((pattern) =>
+        pattern.test(normalized)
+      ));
+
+  return {
+    memories: needsMemories,
+    conversations: needsConversationHistory,
+    web: needsWeb,
+  };
+}
+
+export function understandQuery(
+  query: string,
+  options: UnderstandQueryOptions
+): QueryUnderstanding {
+  const originalQuery = query.trim();
+
+  if (!originalQuery) {
+    throw new Error("A query is required.");
+  }
+
+  const temporalConstraint = parseTemporalConstraint(
+    originalQuery,
+    options
+  );
+
+  const intent = classifyIntent(
+    originalQuery,
+    temporalConstraint !== null
+  );
+
+  return {
+    originalQuery,
+    searchTerms: extractSearchTerms(originalQuery),
+    entities: extractEntities(originalQuery),
+    intent,
+    temporalConstraint,
+    requiredSources: determineRequiredSources(
+      originalQuery,
+      intent
+    ),
+  };
+}

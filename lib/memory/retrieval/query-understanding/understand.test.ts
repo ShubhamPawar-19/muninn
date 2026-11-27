@@ -1,0 +1,107 @@
+
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import { understandQuery } from "./understand";
+
+const OPTIONS = {
+  referenceDate: new Date("2026-11-27T10:00:00.000Z"),
+  timeZone: "Asia/Kolkata",
+};
+
+test("classifies historical recall questions", () => {
+  const result = understandQuery(
+    "What did I ask you about PostgreSQL last Tuesday?",
+    OPTIONS
+  );
+
+  assert.equal(result.intent, "HISTORICAL_RECALL");
+  assert.ok(result.searchTerms.includes("postgresql"));
+  assert.ok(!result.searchTerms.includes("tuesday"));
+
+  assert.deepEqual(result.temporalConstraint, {
+    startDate: "2026-11-24",
+    endDate: "2026-11-25",
+    originalExpression: "last tuesday",
+  });
+});
+
+test("extracts entities from a query without question words", () => {
+  const result = understandQuery(
+    "What did I ask about PostgreSQL hosting?",
+    OPTIONS
+  );
+
+  assert.ok(!result.entities.includes("What"));
+  assert.ok(result.entities.includes("PostgreSQL"));
+  assert.ok(result.searchTerms.includes("postgresql"));
+  assert.ok(result.searchTerms.includes("hosting"));
+});
+
+test("classifies fact lookup questions", () => {
+  const result = understandQuery(
+    "What is the pricing of Neon?",
+    OPTIONS
+  );
+
+  assert.equal(result.intent, "FACT_LOOKUP");
+  assert.ok(result.searchTerms.includes("pricing"));
+});
+
+test("returns null temporal constraint when no date is present", () => {
+  const result = understandQuery(
+    "What did I decide about database hosting?",
+    OPTIONS
+  );
+
+  assert.equal(result.temporalConstraint, null);
+  assert.equal(result.intent, "HISTORICAL_RECALL");
+});
+
+test("rejects an empty query", () => {
+  assert.throws(
+    () => understandQuery("   ", OPTIONS),
+    /A query is required/
+  );
+});
+
+
+test("requires conversation history and web research for mixed questions", () => {
+  const result = understandQuery(
+    "On Monday we shortlisted 5 CRM tools for a 20-person sales team. Has any of them changed pricing or shipped something big since?",
+    {
+      referenceDate: new Date("2026-11-27T10:00:00.000Z"),
+      timeZone: "Asia/Kolkata",
+    }
+  );
+
+  assert.equal(result.requiredSources.conversations, true);
+  assert.equal(result.requiredSources.web, true);
+  assert.equal(result.requiredSources.memories, true);
+});
+
+test("does not require web research for pure historical recall", () => {
+  const result = understandQuery(
+    "What did I ask you about PostgreSQL last Tuesday?",
+    {
+      referenceDate: new Date("2026-11-27T10:00:00.000Z"),
+      timeZone: "Asia/Kolkata",
+    }
+  );
+
+  assert.equal(result.requiredSources.conversations, true);
+  assert.equal(result.requiredSources.memories, true);
+  assert.equal(result.requiredSources.web, false);
+});
+
+test("requires web research for current factual questions", () => {
+  const result = understandQuery(
+    "What is the latest PostgreSQL version?",
+    {
+      referenceDate: new Date("2026-11-27T10:00:00.000Z"),
+      timeZone: "Asia/Kolkata",
+    }
+  );
+
+  assert.equal(result.requiredSources.web, true);
+});

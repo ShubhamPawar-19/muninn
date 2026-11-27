@@ -124,6 +124,9 @@ model Memory {
   // Original evidence supporting this memory.
   sourceQuote String? @db.Text
 
+  // PostgreSQL-generated full-text search vector.
+  searchVector Unsupported("tsvector")
+
   // Temporal information.
   temporalText String?
   occurredAt   DateTime?
