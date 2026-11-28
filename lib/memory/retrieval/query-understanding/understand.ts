@@ -127,6 +127,7 @@ function extractEntities(query: string): string[] {
     : [];
 }
 
+
 function determineRequiredSources(
   query: string,
   intent: SearchIntent
@@ -152,18 +153,14 @@ function determineRequiredSources(
   ];
 
   const personalMemoryPatterns = [
-    /\bmy goals?\b/,
-    /\bmy preferences?\b/,
-    /\bmy decisions?\b/,
-    /\bwhat do you remember about me\b/,
-    /\bwhat do you know about me\b/,
-  ];
+  /\bmy\s+(?:current\s+|previous\s+|long-term\s+)?goals?\b/,
+  /\bmy\s+(?:current\s+|previous\s+)?preferences?\b/,
+  /\bmy\s+(?:current\s+|previous\s+)?decisions?\b/,
+  /\bwhat do you remember about me\b/,
+  /\bwhat do you know about me\b/,
+];
 
   const currentResearchPatterns = [
-    /\bcurrent\b/,
-    /\bcurrently\b/,
-    /\btoday\b/,
-    /\bright now\b/,
     /\blatest\b/,
     /\bchanged\b/,
     /\bchange\b/,
@@ -190,9 +187,8 @@ function determineRequiredSources(
       pattern.test(normalized)
     );
 
-  const needsMemories =
+  const needsPersonalMemories =
     needsConversationHistory ||
-    intent === "TEMPORAL_LOOKUP" ||
     personalMemoryPatterns.some((pattern) =>
       pattern.test(normalized)
     );
@@ -202,21 +198,22 @@ function determineRequiredSources(
       pattern.test(normalized)
     );
 
-  // A pure historical question should not trigger web research.
-  // Current-information requests and ordinary knowledge questions should.
+  const isPersonalHistoryQuestion =
+    needsConversationHistory ||
+    personalMemoryPatterns.some((pattern) =>
+      pattern.test(normalized)
+    );
+
   const needsWeb =
-    needsCurrentResearch ||
-    (!needsConversationHistory &&
-      !personalMemoryPatterns.some((pattern) =>
-        pattern.test(normalized)
-      ));
+    needsCurrentResearch || !isPersonalHistoryQuestion;
 
   return {
-    memories: needsMemories,
+    memories: needsPersonalMemories,
     conversations: needsConversationHistory,
     web: needsWeb,
   };
 }
+
 
 export function understandQuery(
   query: string,

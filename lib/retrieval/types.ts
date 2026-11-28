@@ -1,6 +1,13 @@
 import type { QueryUnderstanding } from "@/lib/memory/retrieval/query-understanding/types";
 import type { RetrievedMemory } from "@/lib/memory/retrieval/types";
 import type { RetrievedMessage } from "@/lib/conversations/retrieval/types";
+import type { WebSearchResult } from "@/lib/search/types";
+
+export type WebSearchStatus =
+  | "NOT_REQUESTED"
+  | "SUCCESS"
+  | "PARTIAL"
+  | "FAILED";
 
 export interface RetrieveContextInput {
   userId: string;
@@ -14,6 +21,8 @@ export interface RetrievedEvidence {
   memories: RetrievedMemory[];
   matchedMessages: RetrievedMessage[];
   conversationContext: RetrievedMessage[];
+  webResults: WebSearchResult[];
+  webSearchStatus: WebSearchStatus;
 }
 
 export interface RetrieveContextResult {
@@ -22,5 +31,7 @@ export interface RetrieveContextResult {
     memoryCount: number;
     matchedMessageCount: number;
     contextMessageCount: number;
+    webResultCount: number;
+    webResponseTime: number | null;
   };
 }

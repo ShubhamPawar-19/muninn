@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { MessageRole, MemoryType } from "@prisma/client";
-
+import type { WebSearchProvider } from "@/lib/search/types";
 import { prisma } from "@/lib/prisma";
 import { persistMemories } from "@/lib/memory/persistence";
 import { retrieveContext } from "./retrieve-context";
+import type { WebSearchResult } from "@/lib/search/types";
 
 async function createTestContext() {
   const user = await prisma.user.create({
@@ -160,4 +161,222 @@ test("does not search memory or conversations for general questions", async () =
   assert.equal(result.evidence.conversationContext.length, 0);
   assert.equal(result.metadata.memoryCount, 0);
   assert.equal(result.metadata.matchedMessageCount, 0);
+});
+
+
+
+test("discovers a release and performs targeted feature research", async () => {
+  const searchCalls: string[] = [];
+
+  const announcement: WebSearchResult = {
+    title: "PostgreSQL: PostgreSQL 19 Released!",
+    url: "https://www.postgresql.org/about/news/postgresql-19-released-3449",
+    content:
+      "The PostgreSQL Global Development Group announced PostgreSQL 19 Released on November 19, 2026.",
+    score: 0.95,
+    publishedDate: "2026-11-19",
+  };
+
+  const releaseNotes: WebSearchResult = {
+    title: "PostgreSQL 19 Release Notes",
+    url: "https://www.postgresql.org/docs/19/release-19.html",
+    content: "PostgreSQL 19 includes new release features.",
+    score: 0.92,
+    publishedDate: null,
+  };
+
+  const fakeProvider: WebSearchProvider = {
+    async search(input) {
+      searchCalls.push(input.query);
+
+      if (searchCalls.length === 1) {
+        assert.equal(
+          input.query,
+          "PostgreSQL latest major release official announcement"
+        );
+
+        return {
+          query: input.query,
+          responseTime: 0.2,
+          results: [announcement],
+        };
+      }
+
+      assert.equal(
+        input.query,
+        "PostgreSQL 19 release notes features"
+      );
+
+      return {
+        query: input.query,
+        responseTime: 0.3,
+        results: [
+          announcement,
+          releaseNotes,
+        ],
+      };
+    },
+  };
+
+  const result = await retrieveContext(
+    {
+      userId: "nonexistent-user",
+      query: "What is the latest PostgreSQL version?",
+      referenceDate: new Date("2026-11-28T10:00:00.000Z"),
+      timeZone: "Asia/Kolkata",
+    },
+    { webSearchProvider: fakeProvider }
+  );
+
+  assert.equal(searchCalls.length, 2);
+  assert.equal(result.evidence.webResults.length, 2);
+
+  const urls = result.evidence.webResults.map(
+    (item) => item.url
+  );
+
+  assert.ok(urls.includes(announcement.url));
+  assert.ok(urls.includes(releaseNotes.url));
+
+  assert.equal(
+    result.metadata.webResultCount,
+    2
+  );
+});
+
+
+test("does not invoke web search for historical-only questions", async () => {
+  let searchCalled = false;
+
+  const fakeProvider: WebSearchProvider = {
+    async search() {
+      searchCalled = true;
+
+      return {
+        query: "",
+        results: [],
+        responseTime: null,
+      };
+    },
+  };
+
+  const result = await retrieveContext(
+    {
+      userId: "nonexistent-user",
+      query: "What did I ask you about PostgreSQL last Tuesday?",
+      referenceDate: new Date("2026-11-28T10:00:00.000Z"),
+      timeZone: "Asia/Kolkata",
+    },
+    { webSearchProvider: fakeProvider }
+  );
+
+  assert.equal(searchCalled, false);
+  assert.equal(result.evidence.webResults.length, 0);
+  assert.equal(result.metadata.webResultCount, 0);
+});
+
+test("preserves retrieval results when web search fails", async () => {
+  const fakeProvider: WebSearchProvider = {
+    async search() {
+      throw new Error("Tavily request timed out");
+    },
+  };
+
+  const result = await retrieveContext(
+    {
+      userId: "nonexistent-user",
+      query: "What is the latest PostgreSQL version?",
+      referenceDate: new Date("2026-11-28T10:00:00.000Z"),
+      timeZone: "Asia/Kolkata",
+    },
+    { webSearchProvider: fakeProvider }
+  );
+
+  assert.equal(result.evidence.webSearchStatus, "FAILED");
+  assert.equal(result.evidence.webResults.length, 0);
+  assert.equal(result.metadata.webResultCount, 0);
+});
+
+
+test("skips targeted research when no official release is discovered", async () => {
+  let searchCalls = 0;
+
+  const fakeProvider: WebSearchProvider = {
+    async search(input) {
+      searchCalls++;
+
+      return {
+        query: input.query,
+        responseTime: 0.2,
+        results: [
+          {
+            title: "PostgreSQL Documentation",
+            url: "https://www.postgresql.org/docs/current/",
+            content: "General PostgreSQL documentation.",
+            score: 0.9,
+            publishedDate: null,
+          },
+        ],
+      };
+    },
+  };
+
+  const result = await retrieveContext(
+    {
+      userId: "nonexistent-user",
+      query: "What is the latest PostgreSQL version?",
+      referenceDate: new Date("2026-11-28T10:00:00.000Z"),
+      timeZone: "Asia/Kolkata",
+    },
+    { webSearchProvider: fakeProvider }
+  );
+
+  assert.equal(searchCalls, 1);
+  assert.equal(result.evidence.webResults.length, 1);
+});
+
+
+test("preserves first-stage evidence when targeted research fails", async () => {
+  let searchCalls = 0;
+
+  const announcement: WebSearchResult = {
+    title: "PostgreSQL: PostgreSQL 19 Released!",
+    url: "https://www.postgresql.org/about/news/postgresql-19-released-3449",
+    content:
+      "The PostgreSQL Global Development Group announced PostgreSQL 19 Released on November 19, 2026.",
+    score: 0.95,
+    publishedDate: "2026-11-19",
+  };
+
+  const fakeProvider: WebSearchProvider = {
+    async search(input) {
+      searchCalls++;
+
+      if (searchCalls === 1) {
+        return {
+          query: input.query,
+          responseTime: 0.2,
+          results: [announcement],
+        };
+      }
+
+      throw new Error("Targeted search timed out");
+    },
+  };
+
+  const result = await retrieveContext(
+    {
+      userId: "nonexistent-user",
+      query: "What is the latest PostgreSQL version?",
+      referenceDate: new Date("2026-11-28T10:00:00.000Z"),
+      timeZone: "Asia/Kolkata",
+    },
+    { webSearchProvider: fakeProvider }
+  );
+
+  assert.equal(searchCalls, 2);
+  assert.equal(result.evidence.webSearchStatus, "PARTIAL");
+  assert.equal(result.evidence.webResults.length, 1);
+  assert.equal(result.evidence.webResults[0].url, announcement.url);
+  assert.equal(result.metadata.webResultCount, 1);
 });

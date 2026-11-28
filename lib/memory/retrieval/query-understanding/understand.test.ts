@@ -105,3 +105,48 @@ test("requires web research for current factual questions", () => {
 
   assert.equal(result.requiredSources.web, true);
 });
+
+
+test("does not retrieve personal memories for current technical research", () => {
+  const result = understandQuery(
+    "What is the latest PostgreSQL version?",
+    OPTIONS
+  );
+
+  assert.equal(result.requiredSources.memories, false);
+  assert.equal(result.requiredSources.conversations, false);
+  assert.equal(result.requiredSources.web, true);
+});
+
+test("does not retrieve personal memories for temporal external research", () => {
+  const result = understandQuery(
+    "What changed in PostgreSQL last Tuesday?",
+    OPTIONS
+  );
+
+  assert.equal(result.requiredSources.memories, false);
+  assert.equal(result.requiredSources.conversations, false);
+  assert.equal(result.requiredSources.web, true);
+});
+
+test("retrieves personal memories for questions about user goals", () => {
+  const result = understandQuery(
+    "What are my current goals?",
+    OPTIONS
+  );
+
+  assert.equal(result.requiredSources.memories, true);
+  assert.equal(result.requiredSources.conversations, false);
+  assert.equal(result.requiredSources.web, false);
+});
+
+test("retrieves all relevant sources for historical decisions with current updates", () => {
+  const result = understandQuery(
+    "What did I decide about PostgreSQL hosting, and has its pricing changed since then?",
+    OPTIONS
+  );
+
+  assert.equal(result.requiredSources.memories, true);
+  assert.equal(result.requiredSources.conversations, true);
+  assert.equal(result.requiredSources.web, true);
+});
