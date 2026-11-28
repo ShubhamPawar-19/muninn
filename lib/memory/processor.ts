@@ -222,33 +222,39 @@ export async function processUserMessageMemory(
         );
 
         // Step 4: Save memories and mark extraction complete atomically.
-        const savedMemories = await prisma.$transaction(async (tx) => {
-            const memories = await persistMemoriesInTransaction(tx, {
-                userId,
-                sourceMessageId,
-                memories: extraction.memories,
-            });
+        const savedMemories = await prisma.$transaction(
+            async (tx) => {
+                const memories = await persistMemoriesInTransaction(tx, {
+                    userId,
+                    sourceMessageId,
+                    memories: extraction.memories,
+                });
 
-            const completed = await tx.memoryExtraction.updateMany({
-                where: {
-                    id: claim.extractionId,
-                    status: "RUNNING",
-                },
-                data: {
-                    status: "COMPLETED",
-                    completedAt: new Date(),
-                    lastError: null,
-                },
-            });
+                const completed = await tx.memoryExtraction.updateMany({
+                    where: {
+                        id: claim.extractionId,
+                        status: "RUNNING",
+                    },
+                    data: {
+                        status: "COMPLETED",
+                        completedAt: new Date(),
+                        lastError: null,
+                    },
+                });
 
-            if (completed.count !== 1) {
-                throw new Error(
-                    "Unable to mark memory extraction as completed."
-                );
+                if (completed.count !== 1) {
+                    throw new Error(
+                        "Unable to mark memory extraction as completed."
+                    );
+                }
+
+                return memories;
+            },
+            {
+                maxWait: 10_000,
+                timeout: 20_000,
             }
-
-            return memories;
-        });
+        );
 
         return {
             processed: true,
