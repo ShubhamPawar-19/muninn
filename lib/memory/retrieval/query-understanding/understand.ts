@@ -52,22 +52,27 @@ function classifyIntent(
   const normalized = query.toLowerCase();
 
   const historicalPatterns = [
-    /\bwhat did i ask\b/,
-    /\bwhat did we discuss\b/,
-    /\bwhat did i say\b/,
-    /\bwhat happened\b/,
-    /\bwhat did i decide\b/,
-    /\bdo you remember\b/,
-    /\brecall\b/,
-    /\bprevious conversation\b/,
-    /\bconversation history\b/,
-    /\bi asked you\b/,
-    /\bwe shortlisted\b/,
-    /\bwe selected\b/,
-    /\bwe chose\b/,
-    /\bwe compared\b/,
-    /\byou recommended\b/,
-  ];
+  /\bwhat did i ask\b/,
+  /\bwhat did we discuss\b/,
+  /\bwhat did i say\b/,
+  /\bwhat did i decide\b/,
+  /\bwhat did you recommend\b/,
+  /\bwhat did you suggest\b/,
+  /\bwhat did you tell me\b/,
+  /\bwhat did you explain\b/,
+  /\bwhat was your recommendation\b/,
+  /\bwhat was your suggestion\b/,
+  /\bdo you remember\b/,
+  /\brecall\b/,
+  /\bprevious conversation\b/,
+  /\bconversation history\b/,
+  /\bi asked you\b/,
+  /\bwe shortlisted\b/,
+  /\bwe selected\b/,
+  /\bwe chose\b/,
+  /\bwe compared\b/,
+  /\byou recommended\b/,
+];
 
   if (historicalPatterns.some((pattern) => pattern.test(normalized))) {
     return "HISTORICAL_RECALL";
@@ -135,22 +140,28 @@ function determineRequiredSources(
   const normalized = query.toLowerCase();
 
   const historicalReferencePatterns = [
-    /\bwhat did i ask\b/,
-    /\bwhat did we discuss\b/,
-    /\bwhat did i say\b/,
-    /\bwhat did i decide\b/,
-    /\bi asked you\b/,
-    /\bwe shortlisted\b/,
-    /\bwe selected\b/,
-    /\bwe chose\b/,
-    /\bwe compared\b/,
-    /\byou recommended\b/,
-    /\bprevious conversation\b/,
-    /\bconversation history\b/,
-    /\blast time\b/,
-    /\bthose options\b/,
-    /\bthe shortlist\b/,
-  ];
+  /\bwhat did i ask\b/,
+  /\bwhat did we discuss\b/,
+  /\bwhat did i say\b/,
+  /\bwhat did i decide\b/,
+  /\bwhat did you recommend\b/,
+  /\bwhat did you suggest\b/,
+  /\bwhat did you tell me\b/,
+  /\bwhat did you explain\b/,
+  /\bwhat was your recommendation\b/,
+  /\bwhat was your suggestion\b/,
+  /\bi asked you\b/,
+  /\bwe shortlisted\b/,
+  /\bwe selected\b/,
+  /\bwe chose\b/,
+  /\bwe compared\b/,
+  /\byou recommended\b/,
+  /\bprevious conversation\b/,
+  /\bconversation history\b/,
+  /\blast time\b/,
+  /\bthose options\b/,
+  /\bthe shortlist\b/,
+];
 
   const personalMemoryPatterns = [
   /\bmy\s+(?:current\s+|previous\s+|long-term\s+)?goals?\b/,

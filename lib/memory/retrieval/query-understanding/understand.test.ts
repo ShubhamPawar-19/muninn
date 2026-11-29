@@ -150,3 +150,39 @@ test("retrieves all relevant sources for historical decisions with current updat
   assert.equal(result.requiredSources.conversations, true);
   assert.equal(result.requiredSources.web, true);
 });
+
+test("classifies historical recommendation questions correctly", () => {
+  const result = understandQuery(
+    "What did you recommend about PostgreSQL on November 26, 2026?",
+    OPTIONS
+  );
+
+  assert.equal(result.intent, "HISTORICAL_RECALL");
+  assert.equal(result.requiredSources.conversations, true);
+  assert.equal(result.requiredSources.memories, true);
+  assert.equal(result.requiredSources.web, false);
+});
+
+test("classifies historical user decisions correctly", () => {
+  const result = understandQuery(
+    "What did I decide about PostgreSQL on November 26, 2026?",
+    OPTIONS
+  );
+
+  assert.equal(result.intent, "HISTORICAL_RECALL");
+  assert.equal(result.requiredSources.conversations, true);
+  assert.equal(result.requiredSources.memories, true);
+  assert.equal(result.requiredSources.web, false);
+});
+
+test("classifies historical user statements correctly", () => {
+  const result = understandQuery(
+    "What did I say about PostgreSQL on November 28, 2026?",
+    OPTIONS
+  );
+
+  assert.equal(result.intent, "HISTORICAL_RECALL");
+  assert.equal(result.requiredSources.conversations, true);
+  assert.equal(result.requiredSources.memories, true);
+  assert.equal(result.requiredSources.web, false);
+});
