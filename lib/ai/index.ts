@@ -1,11 +1,8 @@
-
 import type { LLMProvider } from "./types";
 import { OllamaProvider } from "./ollama";
 import { GroqProvider } from "./groq";
 
-function createProvider(): LLMProvider {
-  const provider = process.env.LLM_PROVIDER ?? "ollama";
-
+function createProvider(provider: string): LLMProvider {
   switch (provider) {
     case "ollama":
       return new OllamaProvider();
@@ -18,7 +15,15 @@ function createProvider(): LLMProvider {
   }
 }
 
-export const llm = createProvider();
+export const llm = createProvider(
+  process.env.LLM_PROVIDER ?? "ollama"
+);
+
+export const memoryLlm = createProvider(
+  process.env.MEMORY_LLM_PROVIDER ??
+    process.env.LLM_PROVIDER ??
+    "ollama"
+);
 
 export type {
   ChatMessage,

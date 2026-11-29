@@ -1,6 +1,5 @@
-
+import { memoryLlm } from "@/lib/ai";
 import type { LLMProvider } from "@/lib/ai";
-import { llm } from "@/lib/ai";
 import {
   memoryExtractionSchema,
   type MemoryCandidate,
@@ -119,7 +118,7 @@ export interface ExtractionResult {
 
 export async function extractMemories(
   originalMessage: string,
-  provider: LLMProvider = llm
+  provider: LLMProvider = memoryLlm
 ): Promise<ExtractionResult> {
   const response = await provider.chat({
     messages: [
