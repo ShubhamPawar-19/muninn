@@ -49,6 +49,35 @@ const createTestContext = async () => {
 };
 
 describe("searchMemories", () => {
+    it("returns the original source message provenance", async () => {
+    const context = await createTestContext();
+
+    try {
+      const result = await searchMemories({
+        userId: context.user.id,
+        query: "PostgreSQL",
+      });
+
+      const memory = result.memories[0];
+
+      assert.equal(memory.sourceMessageId, context.message.id);
+      assert.equal(memory.sourceMessage.id, context.message.id);
+      assert.equal(memory.sourceMessage.role, "USER");
+      assert.equal(
+        memory.sourceMessage.content,
+        context.message.content
+      );
+      assert.equal(
+        memory.sourceMessage.createdAt.getTime(),
+        context.message.createdAt.getTime()
+      );
+    } finally {
+      await prisma.user.delete({
+        where: { id: context.user.id },
+      });
+    }
+  });
+
   it("finds memories matching their content", async () => {
     const context = await createTestContext();
 

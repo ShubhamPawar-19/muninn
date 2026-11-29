@@ -33,6 +33,12 @@ test("formats memories, conversations, and web results with references", () => {
         validTo: null,
         confidence: 0.95,
         sourceMessageId: "message-1",
+        sourceMessage: {
+          id: "message-1",
+          role: MessageRole.USER,
+          content: "I chose PostgreSQL.",
+          createdAt: new Date("2026-11-28T08:00:00.000Z"),
+        },
         createdAt: new Date("2026-11-28T08:00:00.000Z"),
         score: 1,
       },
@@ -65,7 +71,16 @@ test("formats memories, conversations, and web results with references", () => {
   assert.equal(payload.memories.length, 1);
   assert.equal(payload.conversations.length, 1);
   assert.equal(payload.webResults.length, 1);
-
+  assert.equal(payload.memories[0].sourceMessage.id, "message-1");
+  assert.equal(payload.memories[0].sourceMessage.role, "USER");
+  assert.equal(
+    payload.memories[0].sourceMessage.content,
+    "I chose PostgreSQL."
+  );
+  assert.equal(
+    payload.memories[0].sourceMessage.createdAt,
+    "2026-11-28T08:00:00.000Z"
+  );
   assert.deepEqual(
     result.references.map((reference) => reference.id),
     ["M1", "C1", "W1"]

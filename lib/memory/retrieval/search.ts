@@ -1,3 +1,4 @@
+
 import { prisma } from "@/lib/prisma";
 import type {
   MemorySearchInput,
@@ -8,6 +9,12 @@ import type {
 const DEFAULT_LIMIT = 10;
 const MAX_LIMIT = 50;
 const MAX_QUERY_LENGTH = 500;
+
+type MemoryRow = Omit<RetrievedMemory, "sourceMessage"> & {
+  sourceRole: "USER" | "ASSISTANT";
+  sourceContent: string;
+  sourceCreatedAt: Date;
+};
 
 export async function searchMemories(
   input: MemorySearchInput
@@ -37,34 +44,51 @@ export async function searchMemories(
     MAX_LIMIT
   );
 
-  const memories = await prisma.$queryRaw<RetrievedMemory[]>`
+  const rows = await prisma.$queryRaw<MemoryRow[]>`
     SELECT
-      "id",
-      "type",
-      "content",
-      "sourceQuote",
-      "temporalText",
-      "occurredAt",
-      "validFrom",
-      "validTo",
-      "confidence",
-      "sourceMessageId",
-      "createdAt",
+      memory."id",
+      memory."type",
+      memory."content",
+      memory."sourceQuote",
+      memory."temporalText",
+      memory."occurredAt",
+      memory."validFrom",
+      memory."validTo",
+      memory."confidence",
+      memory."sourceMessageId",
+      memory."createdAt",
+      source."role" AS "sourceRole",
+      source."content" AS "sourceContent",
+      source."createdAt" AS "sourceCreatedAt",
       ts_rank_cd(
-        "searchVector",
+        memory."searchVector",
         websearch_to_tsquery('english'::regconfig, ${query})
       ) AS "score"
-    FROM "Memory"
+    FROM "Memory" AS memory
+    INNER JOIN "Message" AS source
+      ON source."id" = memory."sourceMessageId"
     WHERE
-      "userId" = ${input.userId}
-      AND "status" = 'ACTIVE'::"MemoryStatus"
-      AND "searchVector" @@
+      memory."userId" = ${input.userId}
+      AND memory."status" = 'ACTIVE'::"MemoryStatus"
+      AND memory."searchVector" @@
         websearch_to_tsquery('english'::regconfig, ${query})
     ORDER BY
       "score" DESC,
-      "createdAt" DESC
+      memory."createdAt" DESC
     LIMIT ${limit}
   `;
+
+  const memories: RetrievedMemory[] = rows.map(
+    ({ sourceRole, sourceContent, sourceCreatedAt, ...memory }) => ({
+      ...memory,
+      sourceMessage: {
+        id: memory.sourceMessageId,
+        role: sourceRole,
+        content: sourceContent,
+        createdAt: sourceCreatedAt,
+      },
+    })
+  );
 
   return {
     memories,

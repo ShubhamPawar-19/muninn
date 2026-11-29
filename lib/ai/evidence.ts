@@ -50,6 +50,12 @@ export function formatRetrievedEvidence(
                 sourceQuote: memory.sourceQuote
                     ? truncate(memory.sourceQuote)
                     : null,
+                sourceMessage: {
+                    id: memory.sourceMessage.id,
+                    role: memory.sourceMessage.role,
+                    content: truncate(memory.sourceMessage.content),
+                    createdAt: memory.sourceMessage.createdAt.toISOString(),
+                },
                 occurredAt: memory.occurredAt?.toISOString() ?? null,
                 confidence: memory.confidence,
             };

@@ -17,6 +17,12 @@ export interface RetrievedMemory {
   validTo: Date | null;
   confidence: number | null;
   sourceMessageId: string;
+  sourceMessage: {
+    id: string;
+    role: "USER" | "ASSISTANT";
+    content: string;
+    createdAt: Date;
+  };
   createdAt: Date;
   score: number;
 }
