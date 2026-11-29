@@ -1,3 +1,4 @@
+
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -31,7 +32,10 @@ async function createTestContext() {
       prisma.message.create({
         data: {
           conversationId: conversation.id,
-          role: index % 2 === 0 ? MessageRole.USER : MessageRole.ASSISTANT,
+          role:
+            index % 2 === 0
+              ? MessageRole.USER
+              : MessageRole.ASSISTANT,
           content: `Test message ${index + 1}`,
           createdAt: new Date(createdAt),
         },
@@ -56,7 +60,41 @@ test("retrieves messages before and after the matched message", async () => {
     assert.equal(result.messages[0].content, "Test message 1");
     assert.equal(result.messages[2].content, "Test message 3");
     assert.equal(result.messages[4].content, "Test message 5");
-    assert.deepEqual(result.matchedMessageIds, [context.messages[2].id]);
+
+    assert.deepEqual(result.matchedMessageIds, [
+      context.messages[2].id,
+    ]);
+
+    assert.ok(
+      result.messages.some(
+        (message) => message.id === context.messages[2].id
+      )
+    );
+  } finally {
+    await prisma.user.delete({ where: { id: context.user.id } });
+  }
+});
+
+test("preserves USER and ASSISTANT message roles", async () => {
+  const context = await createTestContext();
+
+  try {
+    const result = await expandConversationContext({
+      userId: context.user.id,
+      messageIds: [context.messages[2].id],
+      windowSize: 2,
+    });
+
+    assert.deepEqual(
+      result.messages.map((message) => message.role),
+      [
+        MessageRole.USER,
+        MessageRole.ASSISTANT,
+        MessageRole.USER,
+        MessageRole.ASSISTANT,
+        MessageRole.USER,
+      ]
+    );
   } finally {
     await prisma.user.delete({ where: { id: context.user.id } });
   }
@@ -68,7 +106,10 @@ test("returns expanded messages in chronological order", async () => {
   try {
     const result = await expandConversationContext({
       userId: context.user.id,
-      messageIds: [context.messages[3].id, context.messages[1].id],
+      messageIds: [
+        context.messages[3].id,
+        context.messages[1].id,
+      ],
       windowSize: 1,
     });
 
@@ -119,6 +160,55 @@ test("removes duplicate messages from overlapping context windows", async () => 
 
     assert.equal(messageIds.length, 5);
     assert.equal(new Set(messageIds).size, 5);
+
+    assert.ok(
+      context.messages.every((message) =>
+        messageIds.includes(message.id)
+      )
+    );
+  } finally {
+    await prisma.user.delete({ where: { id: context.user.id } });
+  }
+});
+
+test("always includes the exact matched message when timestamps are identical", async () => {
+  const context = await createTestContext();
+
+  try {
+    const sharedTimestamp = new Date("2026-11-24T11:00:00.000Z");
+
+    const first = await prisma.message.create({
+      data: {
+        conversationId: context.conversation.id,
+        role: MessageRole.USER,
+        content: "First message with shared timestamp",
+        createdAt: sharedTimestamp,
+      },
+    });
+
+    const second = await prisma.message.create({
+      data: {
+        conversationId: context.conversation.id,
+        role: MessageRole.ASSISTANT,
+        content: "Second message with shared timestamp",
+        createdAt: sharedTimestamp,
+      },
+    });
+
+    for (const matchedId of [first.id, second.id]) {
+      const result = await expandConversationContext({
+        userId: context.user.id,
+        messageIds: [matchedId],
+        windowSize: 0,
+      });
+
+      assert.ok(
+        result.messages.some((message) => message.id === matchedId),
+        `Matched message ${matchedId} must always be included`
+      );
+
+      assert.ok(result.matchedMessageIds.includes(matchedId));
+    }
   } finally {
     await prisma.user.delete({ where: { id: context.user.id } });
   }

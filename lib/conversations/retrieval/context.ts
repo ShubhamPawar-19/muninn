@@ -50,6 +50,8 @@ export async function expandConversationContext(
     },
     select: {
       id: true,
+      role: true,
+      content: true,
       conversationId: true,
       createdAt: true,
     },
@@ -71,10 +73,10 @@ export async function expandConversationContext(
             conversation: {
               userId: input.userId,
             },
-            createdAt: { lte: matchedMessage.createdAt },
+            createdAt: { lt: matchedMessage.createdAt },
           },
           orderBy: { createdAt: "desc" },
-          take: windowSize + 1,
+          take: windowSize,
           select: {
             id: true,
             role: true,
@@ -104,7 +106,11 @@ export async function expandConversationContext(
         }),
       ]);
 
-      return [...before.reverse(), ...after];
+      return [
+        ...before.reverse(),
+        matchedMessage,
+        ...after,
+      ];
     })
   );
 
