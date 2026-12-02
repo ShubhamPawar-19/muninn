@@ -52,27 +52,27 @@ function classifyIntent(
   const normalized = query.toLowerCase();
 
   const historicalPatterns = [
-  /\bwhat did i ask\b/,
-  /\bwhat did we discuss\b/,
-  /\bwhat did i say\b/,
-  /\bwhat did i decide\b/,
-  /\bwhat did you recommend\b/,
-  /\bwhat did you suggest\b/,
-  /\bwhat did you tell me\b/,
-  /\bwhat did you explain\b/,
-  /\bwhat was your recommendation\b/,
-  /\bwhat was your suggestion\b/,
-  /\bdo you remember\b/,
-  /\brecall\b/,
-  /\bprevious conversation\b/,
-  /\bconversation history\b/,
-  /\bi asked you\b/,
-  /\bwe shortlisted\b/,
-  /\bwe selected\b/,
-  /\bwe chose\b/,
-  /\bwe compared\b/,
-  /\byou recommended\b/,
-];
+    /\bwhat did i ask\b/,
+    /\bwhat did we discuss\b/,
+    /\bwhat did i say\b/,
+    /\bwhat did i decide\b/,
+    /\bwhat did you recommend\b/,
+    /\bwhat did you suggest\b/,
+    /\bwhat did you tell me\b/,
+    /\bwhat did you explain\b/,
+    /\bwhat was your recommendation\b/,
+    /\bwhat was your suggestion\b/,
+    /\bdo you remember\b/,
+    /\brecall\b/,
+    /\bprevious conversation\b/,
+    /\bconversation history\b/,
+    /\bi asked you\b/,
+    /\bwe shortlisted\b/,
+    /\bwe selected\b/,
+    /\bwe chose\b/,
+    /\bwe compared\b/,
+    /\byou recommended\b/,
+  ];
 
   if (historicalPatterns.some((pattern) => pattern.test(normalized))) {
     return "HISTORICAL_RECALL";
@@ -120,15 +120,15 @@ function extractEntities(query: string): string[] {
 
   return matches
     ? [
-        ...new Set(
-          matches
-            .map((entity) => entity.trim())
-            .filter(
-              (entity) =>
-                !ENTITY_STOP_WORDS.has(entity.toLowerCase())
-            )
-        ),
-      ]
+      ...new Set(
+        matches
+          .map((entity) => entity.trim())
+          .filter(
+            (entity) =>
+              !ENTITY_STOP_WORDS.has(entity.toLowerCase())
+          )
+      ),
+    ]
     : [];
 }
 
@@ -140,36 +140,45 @@ function determineRequiredSources(
   const normalized = query.toLowerCase();
 
   const historicalReferencePatterns = [
-  /\bwhat did i ask\b/,
-  /\bwhat did we discuss\b/,
-  /\bwhat did i say\b/,
-  /\bwhat did i decide\b/,
-  /\bwhat did you recommend\b/,
-  /\bwhat did you suggest\b/,
-  /\bwhat did you tell me\b/,
-  /\bwhat did you explain\b/,
-  /\bwhat was your recommendation\b/,
-  /\bwhat was your suggestion\b/,
-  /\bi asked you\b/,
-  /\bwe shortlisted\b/,
-  /\bwe selected\b/,
-  /\bwe chose\b/,
-  /\bwe compared\b/,
-  /\byou recommended\b/,
-  /\bprevious conversation\b/,
-  /\bconversation history\b/,
-  /\blast time\b/,
-  /\bthose options\b/,
-  /\bthe shortlist\b/,
-];
+    /\bwhat did i ask\b/,
+    /\bwhat did we discuss\b/,
+    /\bwhat did i say\b/,
+    /\bwhat did i decide\b/,
+    /\bwhat did you recommend\b/,
+    /\bwhat did you suggest\b/,
+    /\bwhat did you tell me\b/,
+    /\bwhat did you explain\b/,
+    /\bwhat was your recommendation\b/,
+    /\bwhat was your suggestion\b/,
+    /\bi asked you\b/,
+    /\bwe shortlisted\b/,
+    /\bwe selected\b/,
+    /\bwe chose\b/,
+    /\bwe compared\b/,
+    /\byou recommended\b/,
+    /\bprevious conversation\b/,
+    /\bconversation history\b/,
+    /\blast time\b/,
+    /\bthose options\b/,
+    /\bthe shortlist\b/,
+  ];
 
   const personalMemoryPatterns = [
-  /\bmy\s+(?:current\s+|previous\s+|long-term\s+)?goals?\b/,
-  /\bmy\s+(?:current\s+|previous\s+)?preferences?\b/,
-  /\bmy\s+(?:current\s+|previous\s+)?decisions?\b/,
-  /\bwhat do you remember about me\b/,
-  /\bwhat do you know about me\b/,
-];
+    /\bmy\s+(?:current\s+|previous\s+|long-term\s+)?goals?\b/,
+    /\bmy\s+(?:current\s+|previous\s+)?preferences?\b/,
+    /\bmy\s+(?:current\s+|previous\s+)?decisions?\b/,
+    /\bwhat do you remember about me\b/,
+    /\bwhat do you know about me\b/,
+  ];
+
+  const personalUpdatePatterns = [
+    /^\s*i(?:'m| am| prefer| use| work| built| decided| want to)\b/i,
+    /^\s*my\s+(?:goal|preference|plan|project)\s+is\b/i,
+  ];
+
+  const isPersonalUpdate = personalUpdatePatterns.some((pattern) =>
+    pattern.test(query)
+  );
 
   const currentResearchPatterns = [
     /\blatest\b/,
@@ -183,7 +192,6 @@ function determineRequiredSources(
     /\breleased\b/,
     /\brelease\b/,
     /\blaunched\b/,
-    /\blaunch\b/,
     /\bupdated\b/,
     /\bupdate\b/,
     /\bstill correct\b/,
@@ -216,7 +224,8 @@ function determineRequiredSources(
     );
 
   const needsWeb =
-    needsCurrentResearch || !isPersonalHistoryQuestion;
+    needsCurrentResearch ||
+    (!isPersonalHistoryQuestion && !isPersonalUpdate);
 
   return {
     memories: needsPersonalMemories,

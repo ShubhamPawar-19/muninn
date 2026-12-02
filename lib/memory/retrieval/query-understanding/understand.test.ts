@@ -186,3 +186,34 @@ test("classifies historical user statements correctly", () => {
   assert.equal(result.requiredSources.memories, true);
   assert.equal(result.requiredSources.web, false);
 });
+
+test("does not retrieve sources for personal updates", () => {
+  const result = understandQuery(
+    "I'm building a research assistant called Muninn. I want to launch it by January 15, 2027. I prefer PostgreSQL for persistent storage.",
+    OPTIONS
+  );
+
+  assert.equal(result.requiredSources.memories, false);
+  assert.equal(result.requiredSources.conversations, false);
+  assert.equal(result.requiredSources.web, false);
+});
+
+test("does not retrieve sources for simple personal preferences", () => {
+  const result = understandQuery(
+    "I prefer using TypeScript for backend development.",
+    OPTIONS
+  );
+
+  assert.equal(result.requiredSources.memories, false);
+  assert.equal(result.requiredSources.conversations, false);
+  assert.equal(result.requiredSources.web, false);
+});
+
+test("requires web research for product launch status", () => {
+  const result = understandQuery(
+    "Has the product launched?",
+    OPTIONS
+  );
+
+  assert.equal(result.requiredSources.web, true);
+});

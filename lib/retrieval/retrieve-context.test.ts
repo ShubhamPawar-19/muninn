@@ -275,6 +275,38 @@ test("does not invoke web search for historical-only questions", async () => {
   assert.equal(result.metadata.webResultCount, 0);
 });
 
+test("does not invoke web search for personal updates", async () => {
+  let searchCalls = 0;
+
+  const fakeProvider: WebSearchProvider = {
+    async search(input) {
+      searchCalls++;
+
+      return {
+        query: input.query,
+        results: [],
+        responseTime: null,
+      };
+    },
+  };
+
+  const result = await retrieveContext(
+    {
+      userId: "nonexistent-user",
+      query:
+        "I'm building a research assistant called Muninn. I prefer PostgreSQL for persistent storage.",
+      referenceDate: new Date("2026-12-02T10:00:00.000Z"),
+      timeZone: "Asia/Kolkata",
+    },
+    { webSearchProvider: fakeProvider }
+  );
+
+  assert.equal(searchCalls, 0);
+  assert.equal(result.evidence.webSearchStatus, "NOT_REQUESTED");
+  assert.equal(result.evidence.webResults.length, 0);
+  assert.equal(result.metadata.webResultCount, 0);
+});
+
 test("preserves retrieval results when web search fails", async () => {
   const fakeProvider: WebSearchProvider = {
     async search() {
