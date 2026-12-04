@@ -499,3 +499,68 @@ test("uses LLM candidate selection when keyword search finds no historical match
     await prisma.user.delete({ where: { id: context.user.id } });
   }
 });
+
+test("uses candidate selection when keyword matches are weak", async () => {
+  const context = await createTestContext();
+
+  try {
+    await prisma.message.create({
+      data: {
+        conversationId: context.conversation.id,
+        role: MessageRole.USER,
+        content: "Atlas was mentioned in an unrelated discussion.",
+        createdAt: new Date("2026-11-24T11:00:00.000Z"),
+      },
+    });
+
+    let selectorCalled = false;
+
+    const result = await retrieveContext(
+      {
+        userId: context.user.id,
+        query: "Which database and ORM did I choose for Atlas?",
+        referenceDate: new Date("2026-11-27T10:00:00.000Z"),
+        timeZone: "Asia/Kolkata",
+        currentMessageId: "test-current-message",
+      },
+      {
+        historicalCandidateSelector: async (_query, candidates) => {
+          selectorCalled = true;
+
+          return {
+            candidates: candidates.filter(
+              (candidate) =>
+                candidate.conversationId === context.conversation.id
+            ),
+            rejectedIds: [],
+            model: "test-selector",
+          };
+        },
+      }
+    );
+
+    assert.equal(selectorCalled, true);
+
+    assert.equal(
+      result.evidence.understanding.intent,
+      "HISTORICAL_RECALL"
+    );
+
+    assert.equal(
+      result.evidence.understanding.requiredSources.web,
+      false
+    );
+
+    assert.ok(result.evidence.matchedMessages.length > 0);
+
+    assert.ok(
+      result.evidence.matchedMessages.every(
+        (message) => message.id !== "test-current-message"
+      )
+    );
+  } finally {
+    await prisma.user.delete({
+      where: { id: context.user.id },
+    });
+  }
+});

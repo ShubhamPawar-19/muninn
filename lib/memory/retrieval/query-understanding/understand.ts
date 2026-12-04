@@ -52,6 +52,14 @@ function classifyIntent(
   const normalized = query.toLowerCase();
 
   const historicalPatterns = [
+    // Questions about previously chosen technologies or decisions
+    /\b(?:which|what)\b.{0,100}\b(?:did i|did we)\s+(?:choose|select|pick|adopt|use|settle on|go with)\b/,
+
+    // Questions about rejected or abandoned options
+    /\bwhy\s+did\s+(?:i|we)\s+(?:reject|avoid|drop|abandon|skip|rule out)\b/,
+
+    // Questions about the user's current project stack
+    /\b(?:what|which)\b.{0,100}\b(?:am i|are we|do i|did i)\s+(?:using|use|building with|working with|developing with)\b/,
     /\bwhich products did you give me\b/,
     /\bwhich products did you recommend\b/,
     /\bwhich tools did you recommend\b/,

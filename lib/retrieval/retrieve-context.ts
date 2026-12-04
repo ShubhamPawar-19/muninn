@@ -91,6 +91,70 @@ function calendarDateToUtc(
     return new Date(guess);
 }
 
+const MEMORY_QUERY_STOP_WORDS = new Set([
+    "which", "what", "when", "where", "who", "why", "how",
+    "did", "do", "does", "have", "has", "had",
+    "i", "we", "you", "me", "my", "our", "your",
+    "the", "a", "an", "is", "was", "were", "are",
+    "to", "for", "of", "in", "on", "at", "about",
+    "and", "or", "but", "with", "from", "by",
+    "tell", "show", "find", "remember", "recall",
+    "ask", "asked", "said", "discussed",
+    "last", "this", "next", "ago",
+    "did", "choose", "chosen",
+]);
+
+function buildMemoryQuery(
+    entities: string[],
+    searchTerms: string[]
+): string {
+    const combined = [...entities, ...searchTerms];
+
+    return [...new Set(
+        combined
+            .map((term) => term.trim().toLowerCase())
+            .filter(
+                (term) =>
+                    term.length > 1 &&
+                    !MEMORY_QUERY_STOP_WORDS.has(term)
+            )
+    )].join(" ").slice(0, 500);
+}
+
+function hasStrongHistoricalMatch(
+    messages: RetrievedMessage[],
+    searchTerms: string[]
+): boolean {
+    if (messages.length === 0) {
+        return false;
+    }
+
+    const meaningfulTerms = searchTerms.filter(
+        (term) => term.length >= 3
+    );
+
+    if (meaningfulTerms.length === 0) {
+        return false;
+    }
+
+    return messages.some((message) => {
+        const contentTokens = new Set(
+            message.content
+                .toLowerCase()
+                .match(/[\p{L}\p{N}]+(?:[+#.-][\p{L}\p{N}]+)*/gu) ?? []
+        );
+
+        const matchedTermCount = meaningfulTerms.filter(
+            (term) => contentTokens.has(term.toLowerCase())
+        ).length;
+
+        return matchedTermCount >= Math.min(
+            2,
+            meaningfulTerms.length
+        );
+    });
+}
+
 export async function retrieveContext(
     input: RetrieveContextInput,
     dependencies: {
@@ -127,11 +191,10 @@ export async function retrieveContext(
     const shouldSearchConversations =
         understanding.requiredSources.conversations;
 
-    const memoryQuery = (
-        understanding.entities.length > 0
-            ? understanding.entities
-            : searchTerms.slice(0, 3)
-    ).join(" ");
+    const memoryQuery = buildMemoryQuery(
+        understanding.entities,
+        searchTerms
+    );
 
     const memoryPromise =
         shouldSearchMemories && memoryQuery
@@ -329,12 +392,12 @@ export async function retrieveContext(
         )
         .slice(0, CONVERSATION_LIMIT);
 
-    // Fall back to bounded LLM-based candidate retrieval when
-    // keyword search cannot find relevant historical conversations.
+        // Fall back to bounded LLM-based candidate retrieval when
+    // keyword search returns no matches or only weak matches.
     if (
         understanding.intent === "HISTORICAL_RECALL" &&
         shouldSearchConversations &&
-        matchedMessages.length === 0
+        !hasStrongHistoricalMatch(matchedMessages, searchTerms)
     ) {
         try {
             const candidateRetriever =
@@ -360,14 +423,21 @@ export async function retrieveContext(
                     (candidate) => candidate.messages
                 );
 
+            // Preserve keyword matches and merge candidate-selected messages.
             const mergedMessages = new Map(
-                selectedMessages
-                    .filter(
-                        (message) =>
-                            message.id !== input.currentMessageId
-                    )
-                    .map((message) => [message.id, message])
+                matchedMessages.map((message) => [
+                    message.id,
+                    message,
+                ])
             );
+
+            for (const message of selectedMessages) {
+                if (message.id === input.currentMessageId) {
+                    continue;
+                }
+
+                mergedMessages.set(message.id, message);
+            }
 
             matchedMessages = [...mergedMessages.values()]
                 .sort(
@@ -380,7 +450,9 @@ export async function retrieveContext(
             console.info("Historical candidate retrieval:", {
                 candidateCount: candidates.length,
                 selectedCount: selection.candidates.length,
-                selectedMessageCount: matchedMessages.length,
+                keywordMatchCount: uniqueMatches.size,
+                selectedMessageCount: selectedMessages.length,
+                finalMessageCount: matchedMessages.length,
                 rejectedCount: selection.rejectedIds.length,
                 model: selection.model,
             });

@@ -229,3 +229,48 @@ test("retrieves historical recommendations and current pricing evidence", () => 
   assert.equal(result.requiredSources.conversations, true);
   assert.equal(result.requiredSources.web, true);
 });
+
+test("recognizes previously chosen technologies as historical recall", () => {
+  const result = understandQuery(
+    "Which database and ORM did I choose for Atlas?",
+    {
+      referenceDate: new Date("2026-12-04T00:00:00.000Z"),
+      timeZone: "Asia/Kolkata",
+    }
+  );
+
+  assert.equal(result.intent, "HISTORICAL_RECALL");
+  assert.equal(result.requiredSources.memories, true);
+  assert.equal(result.requiredSources.conversations, true);
+  assert.equal(result.requiredSources.web, false);
+});
+
+test("recognizes rejected technology decisions as historical recall", () => {
+  const result = understandQuery(
+    "Why did I reject MongoDB?",
+    {
+      referenceDate: new Date("2026-12-04T00:00:00.000Z"),
+      timeZone: "Asia/Kolkata",
+    }
+  );
+
+  assert.equal(result.intent, "HISTORICAL_RECALL");
+  assert.equal(result.requiredSources.memories, true);
+  assert.equal(result.requiredSources.conversations, true);
+  assert.equal(result.requiredSources.web, false);
+});
+
+test("recognizes questions about the user's project stack", () => {
+  const result = understandQuery(
+    "What frontend framework am I using for Atlas?",
+    {
+      referenceDate: new Date("2026-12-04T00:00:00.000Z"),
+      timeZone: "Asia/Kolkata",
+    }
+  );
+
+  assert.equal(result.intent, "HISTORICAL_RECALL");
+  assert.equal(result.requiredSources.memories, true);
+  assert.equal(result.requiredSources.conversations, true);
+  assert.equal(result.requiredSources.web, false);
+});
