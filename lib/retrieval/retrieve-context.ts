@@ -1,20 +1,45 @@
+
+import { retrieveHistoricalResearch } from "@/lib/research-observations/retrieval";
 import { webSearch } from "@/lib/search";
 import { searchMemories } from "@/lib/memory/retrieval/search";
 import { understandQuery } from "@/lib/memory/retrieval/query-understanding/understand";
 import { searchConversations } from "@/lib/conversations/retrieval/search";
 import { expandConversationContext } from "@/lib/conversations/retrieval/context";
-import type { WebSearchProvider } from "@/lib/search/types";
+import type {
+    HistoricalResearchResult,
+} from "@/lib/conversations/retrieval/historical-entities/search";
+import type {
+    WebSearchProvider,
+    WebSearchResult,
+} from "@/lib/search/types";
+
 import { rankWebResults } from "@/lib/search/ranking";
+
 import type {
     RetrieveContextInput,
     RetrieveContextResult,
 } from "./types";
+
 import {
     planWebSearchQuery,
     planReleaseDetailsQuery,
 } from "@/lib/search/query-planner";
 
 import { discoverPostgresRelease } from "@/lib/search/release-discovery";
+
+import { extractHistoricalEntities } from "@/lib/conversations/retrieval/historical-entities/extractor";
+import { planHistoricalResearchQueries } from "@/lib/conversations/retrieval/historical-entities/query-planner";
+import { executeHistoricalResearch } from "@/lib/conversations/retrieval/historical-entities/search";
+
+import type { RetrievedMessage } from "@/lib/conversations/retrieval/types";
+
+import {
+    getHistoricalConversationCandidates,
+} from "@/lib/conversations/retrieval/candidates";
+
+import {
+    selectRelevantHistoricalCandidates,
+} from "@/lib/conversations/retrieval/candidates-selector";
 
 const MEMORY_LIMIT = 10;
 const CONVERSATION_LIMIT = 20;
@@ -41,7 +66,6 @@ function calendarDateToUtc(
         hourCycle: "h23",
     });
 
-    // Resolve local midnight into its corresponding UTC instant.
     for (let attempt = 0; attempt < 4; attempt++) {
         const parts = formatter.formatToParts(new Date(guess));
         const values = Object.fromEntries(
@@ -66,10 +90,16 @@ function calendarDateToUtc(
 
     return new Date(guess);
 }
+
 export async function retrieveContext(
     input: RetrieveContextInput,
     dependencies: {
         webSearchProvider?: WebSearchProvider;
+        historicalEntityExtractor?: (
+            messages: RetrievedMessage[]
+        ) => ReturnType<typeof extractHistoricalEntities>;
+        historicalCandidateRetriever?: typeof getHistoricalConversationCandidates;
+        historicalCandidateSelector?: typeof selectRelevantHistoricalCandidates;
     } = {}
 ): Promise<RetrieveContextResult> {
     if (!input.userId.trim()) {
@@ -87,7 +117,6 @@ export async function retrieveContext(
     const plannedWebQuery = planWebSearchQuery(understanding);
 
     const {
-        intent,
         searchTerms,
         temporalConstraint,
     } = understanding;
@@ -111,7 +140,11 @@ export async function retrieveContext(
                 query: memoryQuery,
                 limit: MEMORY_LIMIT,
             })
-            : Promise.resolve({ memories: [], query: "", total: 0 });
+            : Promise.resolve({
+                memories: [],
+                query: "",
+                total: 0,
+            });
 
     let startDate: Date | undefined;
     let endDate: Date | undefined;
@@ -130,8 +163,6 @@ export async function retrieveContext(
         );
     }
 
-    // Conversation search uses substring matching, so search terms
-    // independently rather than requiring one exact multi-word phrase.
     const conversationTerms = searchTerms.slice(
         0,
         MAX_CONVERSATION_SEARCH_TERMS
@@ -151,12 +182,11 @@ export async function retrieveContext(
         )
         : Promise.resolve([]);
 
-
+    // General web research, including PostgreSQL release discovery.
     const webPromise = plannedWebQuery
         ? (async () => {
             let firstResult;
 
-            // Stage 1: discover the latest release.
             try {
                 firstResult = await searchProvider.search({
                     query: plannedWebQuery,
@@ -189,7 +219,6 @@ export async function retrieveContext(
                 };
             }
 
-            // Discover a final release from official evidence.
             const discoveredRelease = discoverPostgresRelease(
                 firstResult.results
             );
@@ -215,16 +244,17 @@ export async function retrieveContext(
                 };
             }
 
-            // Stage 2: retrieve version-specific release details.
             try {
                 const secondResult = await searchProvider.search({
                     query: detailsQuery,
                     maxResults: 5,
                 });
 
-                // Merge results while removing duplicate URLs.
                 const uniqueResults = new Map(
-                    firstResult.results.map((item) => [item.url, item])
+                    firstResult.results.map((item) => [
+                        item.url,
+                        item,
+                    ])
                 );
 
                 for (const item of secondResult.results) {
@@ -247,9 +277,7 @@ export async function retrieveContext(
                     status: "SUCCESS" as const,
                     error: null,
                 };
-            } catch (error: unknown) {
-                // Stage 1 succeeded, but targeted research failed.
-                // Preserve the first-stage evidence and report partial success.
+            } catch (error) {
                 return {
                     result: firstResult,
                     status: "PARTIAL" as const,
@@ -270,13 +298,192 @@ export async function retrieveContext(
             error: null,
         });
 
+    // First retrieve memories, conversations, and general web evidence.
+    const [
+        memoryResult,
+        conversationResults,
+        webResult,
+    ] = await Promise.all([
+        memoryPromise,
+        conversationPromise,
+        webPromise,
+    ]);
 
-    const [memoryResult, conversationResults, webResult] =
-        await Promise.all([
-            memoryPromise,
-            conversationPromise,
-            webPromise,
-        ]);
+    const uniqueMatches = new Map<
+        string,
+        (typeof conversationResults)[number]["messages"][number]
+    >();
+
+    for (const result of conversationResults) {
+        for (const message of result.messages) {
+            if (message.id === input.currentMessageId) continue;
+
+            uniqueMatches.set(message.id, message);
+        }
+    }
+
+    let matchedMessages = [...uniqueMatches.values()]
+        .sort(
+            (a, b) =>
+                b.createdAt.getTime() - a.createdAt.getTime()
+        )
+        .slice(0, CONVERSATION_LIMIT);
+
+    // Fall back to bounded LLM-based candidate retrieval when
+    // keyword search cannot find relevant historical conversations.
+    if (
+        understanding.intent === "HISTORICAL_RECALL" &&
+        shouldSearchConversations &&
+        matchedMessages.length === 0
+    ) {
+        try {
+            const candidateRetriever =
+                dependencies.historicalCandidateRetriever ??
+                getHistoricalConversationCandidates;
+
+            const candidateSelector =
+                dependencies.historicalCandidateSelector ??
+                selectRelevantHistoricalCandidates;
+
+            const candidates = await candidateRetriever({
+                userId: input.userId,
+                excludeMessageId: input.currentMessageId,
+            });
+
+            const selection = await candidateSelector(
+                input.query,
+                candidates
+            );
+
+            const selectedMessages =
+                selection.candidates.flatMap(
+                    (candidate) => candidate.messages
+                );
+
+            const mergedMessages = new Map(
+                selectedMessages
+                    .filter(
+                        (message) =>
+                            message.id !== input.currentMessageId
+                    )
+                    .map((message) => [message.id, message])
+            );
+
+            matchedMessages = [...mergedMessages.values()]
+                .sort(
+                    (a, b) =>
+                        b.createdAt.getTime() -
+                        a.createdAt.getTime()
+                )
+                .slice(0, CONVERSATION_LIMIT);
+
+            console.info("Historical candidate retrieval:", {
+                candidateCount: candidates.length,
+                selectedCount: selection.candidates.length,
+                selectedMessageCount: matchedMessages.length,
+                rejectedCount: selection.rejectedIds.length,
+                model: selection.model,
+            });
+        } catch (error) {
+            console.error(
+                "Historical candidate retrieval failed:",
+                error
+            );
+        }
+    }
+
+    // Expand the matching messages before extracting historical entities.
+    const expandedContext =
+        matchedMessages.length > 0
+            ? await expandConversationContext({
+                userId: input.userId,
+                messageIds: matchedMessages
+                    .slice(0, CONTEXT_MATCH_LIMIT)
+                    .map((message) => message.id),
+            })
+            : {
+                matchedMessageIds: [],
+                messages: [],
+            };
+
+    // Retrieve previously persisted research observations for the
+    // historical messages selected above. This does not trigger web search.
+    const historicalObservations =
+        expandedContext.messages.length > 0
+            ? await retrieveHistoricalResearch({
+                userId: input.userId,
+                messageIds: expandedContext.messages.map(
+                    (message) => message.id
+                ),
+            })
+            : [];
+
+    // Historical research runs only when both conversation history
+    // and current web research are required.
+    let historicalEntities: Awaited<
+        ReturnType<typeof extractHistoricalEntities>
+    >["entities"] = [];
+
+    let historicalResearchFailed = false;
+    let historicalResearchResponseTime = 0;
+    let historicalResearchResults: HistoricalResearchResult[] = [];
+    let historicalSearchResults: WebSearchResult[] = [];
+
+    if (
+        shouldSearchConversations &&
+        understanding.requiredSources.web &&
+        expandedContext.messages.length > 0
+    ) {
+        try {
+            const extractor =
+                dependencies.historicalEntityExtractor ??
+                extractHistoricalEntities;
+
+            const extraction = await extractor(
+                expandedContext.messages
+            );
+
+            historicalEntities = extraction.entities;
+
+            const historicalQueries =
+                planHistoricalResearchQueries(
+                    historicalEntities,
+                    input.query
+                );
+
+            const historicalResearch =
+                await executeHistoricalResearch(
+                    historicalQueries,
+                    searchProvider
+                );
+
+            historicalResearchResults = historicalResearch.results;
+
+            historicalSearchResults =
+                historicalResearchResults.flatMap(
+                    (item) => item.results
+                );
+
+            historicalResearchResponseTime =
+                historicalResearch.responseTime;
+
+            historicalResearchFailed =
+                historicalResearch.failedCount > 0;
+        } catch (error) {
+            historicalResearchFailed = true;
+
+            console.error(
+                "Historical research failed:",
+                error
+            );
+        }
+    }
+
+    // Merge general and entity-specific research before ranking.
+    const combinedWebResults = [
+        ...webResult.result.results,
+        ...historicalSearchResults,
+    ];
 
     const trustedDomains = (
         process.env.MUNINN_TRUSTED_DOMAINS ?? ""
@@ -286,38 +493,22 @@ export async function retrieveContext(
         .filter(Boolean);
 
     const rankedWebResults = rankWebResults({
-        results: webResult.result.results,
+        results: combinedWebResults,
         referenceDate: input.referenceDate,
         trustedDomains,
     });
 
-    const uniqueMatches = new Map<
-        string,
-        (typeof conversationResults)[number]["messages"][number]
-    >();
+    const webSearchStatus =
+        historicalResearchFailed &&
+            webResult.status !== "FAILED"
+            ? "PARTIAL" as const
+            : webResult.status;
 
-    for (const result of conversationResults) {
-        for (const message of result.messages) {
-            uniqueMatches.set(message.id, message);
-        }
-    }
-
-    const matchedMessages = [...uniqueMatches.values()]
-        .sort(
-            (a, b) =>
-                b.createdAt.getTime() - a.createdAt.getTime()
-        )
-        .slice(0, CONVERSATION_LIMIT);
-
-    const expandedContext =
-        matchedMessages.length > 0
-            ? await expandConversationContext({
-                userId: input.userId,
-                messageIds: matchedMessages
-                    .slice(0, CONTEXT_MATCH_LIMIT)
-                    .map((message) => message.id),
-            })
-            : { matchedMessageIds: [], messages: [] };
+    const webResponseTime =
+        webResult.result.responseTime !== null
+            ? webResult.result.responseTime +
+            historicalResearchResponseTime
+            : historicalResearchResponseTime || null;
 
     return {
         evidence: {
@@ -326,14 +517,18 @@ export async function retrieveContext(
             matchedMessages,
             conversationContext: expandedContext.messages,
             webResults: rankedWebResults,
-            webSearchStatus: webResult.status,
+            historicalEntities,
+            historicalResearch: historicalResearchResults,
+            historicalObservations,
+            webSearchStatus,
         },
         metadata: {
             memoryCount: memoryResult.memories.length,
             matchedMessageCount: matchedMessages.length,
+            historicalEntityCount: historicalEntities.length,
             contextMessageCount: expandedContext.messages.length,
-            webResultCount: webResult.result.results.length,
-            webResponseTime: webResult.result.responseTime,
+            webResultCount: combinedWebResults.length,
+            webResponseTime,
         },
     };
 }

@@ -16,8 +16,7 @@ export interface FormattedEvidence {
 
 const MAX_MEMORY_ITEMS = 10;
 const MAX_CONVERSATION_MESSAGES = 20;
-const MAX_WEB_RESULTS = 5;
-
+const MAX_WEB_RESULTS = 20;
 const MAX_CONTENT_LENGTH = 3000;
 
 function truncate(value: string, maxLength = MAX_CONTENT_LENGTH) {
@@ -61,10 +60,14 @@ export function formatRetrievedEvidence(
             };
         });
 
+    const conversationCitationIds = new Map<string, string>();
+
     const conversations = evidence.conversationContext
         .slice(0, MAX_CONVERSATION_MESSAGES)
         .map((message, index) => {
             const id = `C${index + 1}`;
+
+            conversationCitationIds.set(message.id, id);
 
             references.push({
                 id,
@@ -75,16 +78,35 @@ export function formatRetrievedEvidence(
 
             return {
                 id,
+                messageId: message.id,
                 role: message.role,
                 content: truncate(message.content),
                 createdAt: message.createdAt.toISOString(),
             };
         });
 
-    const webResults = evidence.webResults
+    const webCitationIds = new Map<string, string>();
+
+    const webResults: Array<{
+        id: string;
+        title: string;
+        url: string;
+        content: string;
+        score: number;
+        publishedDate: string | null;
+    }> = [];
+
+    evidence.webResults
         .slice(0, MAX_WEB_RESULTS)
-        .map((result, index) => {
-            const id = `W${index + 1}`;
+        .forEach((result) => {
+            // Reuse the existing citation for duplicate URLs.
+            if (webCitationIds.has(result.url)) {
+                return;
+            }
+
+            const id = `W${webResults.length + 1}`;
+
+            webCitationIds.set(result.url, id);
 
             references.push({
                 id,
@@ -94,20 +116,147 @@ export function formatRetrievedEvidence(
                 content: truncate(result.content),
             });
 
-            return {
+            webResults.push({
                 id,
                 title: truncate(result.title, 300),
                 url: result.url,
                 content: truncate(result.content),
                 score: result.score,
                 publishedDate: result.publishedDate,
-            };
+            });
         });
+
+    const historicalEntities = evidence.historicalEntities.map(
+        (entity) => ({
+            name: entity.name,
+            sourceMessageId: entity.sourceMessageId,
+            sourceCitationId:
+                conversationCitationIds.get(entity.sourceMessageId) ?? null,
+            sourceRole: entity.sourceRole,
+            sourceQuote: entity.sourceQuote,
+            sourceCreatedAt: entity.sourceCreatedAt.toISOString(),
+            observations: entity.observations.map((observation) => ({
+                type: observation.type,
+                value: observation.value,
+                sourceQuote: observation.sourceQuote,
+                planName: observation.planName,
+                currency: observation.currency,
+                billingInterval: observation.billingInterval,
+                seatCount: observation.seatCount,
+            })),
+        })
+    );
+
+    const historicalResearch = evidence.historicalResearch.map(
+        (research) => ({
+            entityName: research.entityName,
+            sourceMessageId: research.sourceMessageId,
+            sourceCitationId:
+                conversationCitationIds.get(research.sourceMessageId) ?? null,
+            sourceRole: research.sourceRole,
+            sourceCreatedAt: research.sourceCreatedAt.toISOString(),
+            queryType: research.queryType,
+            query: research.query,
+            responseTime: research.responseTime,
+            error: research.error,
+            results: research.results.flatMap((result) => {
+                const citationId = webCitationIds.get(result.url);
+
+                if (!citationId) {
+                    return [];
+                }
+
+                return [{
+                    citationId,
+                    title: result.title,
+                    url: result.url,
+                    content: truncate(result.content),
+                    publishedDate: result.publishedDate,
+                }];
+            }),
+        })
+    );
+
+    // Give persisted historical sources their own citation namespace.
+    // Their original W1/W2 IDs are retained as provenance only.
+    let historicalCitationIndex = 0;
+
+    const historicalObservations = evidence.historicalObservations.map(
+        (researchRun) => ({
+            researchRunId: researchRun.id,
+            query: researchRun.query,
+            status: researchRun.status,
+            startedAt: researchRun.startedAt?.toISOString() ?? null,
+            completedAt: researchRun.completedAt?.toISOString() ?? null,
+            error: researchRun.error,
+            createdAt: researchRun.createdAt.toISOString(),
+            sourceMessage: {
+                id: researchRun.message.id,
+                role: researchRun.message.role,
+                createdAt: researchRun.message.createdAt.toISOString(),
+            },
+            sources: researchRun.sources.map((source) => {
+                const citationId =
+                    source.observations.length > 0
+                        ? `H${++historicalCitationIndex}`
+                        : null;
+
+                const evidenceQuotes = [
+                    ...new Set(
+                        source.observations.map(
+                            (observation) => observation.evidenceQuote
+                        )
+                    ),
+                ];
+
+                if (citationId) {
+                    references.push({
+                        id: citationId,
+                        type: "web",
+                        title: source.title ?? source.domain ?? source.url,
+                        url: source.url,
+                        content: truncate(evidenceQuotes.join("\n")),
+                    });
+                }
+
+                return {
+                    id: source.id,
+                    citationId,
+                    originalCitationId: source.citationId,
+                    title: source.title,
+                    url: source.url,
+                    domain: source.domain,
+                    publishedAt: source.publishedAt?.toISOString() ?? null,
+                    retrievedAt: source.retrievedAt.toISOString(),
+                    observations: source.observations.map((observation) => ({
+                        id: observation.id,
+                        entity: observation.entity,
+                        category: observation.category,
+                        attribute: observation.attribute,
+                        value: observation.value,
+                        numericValue:
+                            observation.numericValue?.toString() ?? null,
+                        currency: observation.currency,
+                        unit: observation.unit,
+                        plan: observation.plan,
+                        conditions: observation.conditions,
+                        details: observation.details,
+                        evidenceQuote: observation.evidenceQuote,
+                        observedAt: observation.observedAt.toISOString(),
+                        createdAt: observation.createdAt.toISOString(),
+                    })),
+                };
+            }),
+        })
+    );
 
     const payload = {
         searchStatus: evidence.webSearchStatus,
         memories,
         conversations,
+        historicalEntities,
+        historicalResearch,
+        historicalObservations,
         webResults,
     };
 

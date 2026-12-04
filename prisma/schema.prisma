@@ -15,10 +15,20 @@ enum MessageRole {
   TOOL
 }
 
+enum ObservationCategory {
+  PRICE
+  FEATURE
+  RELEASE
+  LIMIT
+  POLICY
+  OTHER
+}
+
 enum ResearchStatus {
   PENDING
   RUNNING
   COMPLETED
+  PARTIAL
   FAILED
 }
 
@@ -90,12 +100,10 @@ model ResearchRun {
   error       String?        @db.Text
   createdAt   DateTime       @default(now())
 
-  messageId String
-  message   Message @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  messageId String   @unique
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  sources   Source[]
 
-  sources Source[]
-
-  @@index([messageId])
   @@index([status, createdAt])
 }
 
@@ -107,11 +115,15 @@ model Source {
   snippet     String?   @db.Text
   publishedAt DateTime?
   retrievedAt DateTime  @default(now())
+  citationId  String?
+
+  observations ResearchObservation[]
 
   researchRunId String
   researchRun   ResearchRun @relation(fields: [researchRunId], references: [id], onDelete: Cascade)
 
   @@unique([researchRunId, url])
+  @@unique([researchRunId, citationId])
   @@index([researchRunId])
 }
 
@@ -125,7 +137,7 @@ model Memory {
   sourceQuote String? @db.Text
 
   // PostgreSQL-generated full-text search vector.
-  searchVector Unsupported("tsvector")
+  searchVector Unsupported("tsvector")? @default(dbgenerated("(setweight(to_tsvector('english'::regconfig, COALESCE(content, ''::text)), 'A'::\"char\") || setweight(to_tsvector('english'::regconfig, COALESCE(\"sourceQuote\", ''::text)), 'B'::\"char\"))"))
 
   // Temporal information.
   temporalText String?
@@ -147,6 +159,7 @@ model Memory {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
+  @@index([searchVector], type: Gin)
   @@index([userId, status, createdAt])
   @@index([userId, type, createdAt])
   @@index([occurredAt])
@@ -175,4 +188,37 @@ model MemoryExtraction {
   sourceMessage   Message @relation(fields: [sourceMessageId], references: [id], onDelete: Cascade)
 
   @@index([status, createdAt])
+}
+
+model ResearchObservation {
+  id String @id @default(cuid())
+
+  // What entity and fact were observed?
+  entity    String
+  category  ObservationCategory
+  attribute String
+  value     String              @db.Text
+
+  // Optional structured values for comparisons.
+  numericValue Decimal? @db.Decimal(18, 6)
+  currency     String?
+  unit         String?
+  plan         String?
+  conditions   String?  @db.Text
+
+  // Additional category-specific information.
+  details Json?
+
+  // Evidence supporting this observation.
+  evidenceQuote String @db.Text
+
+  // When this fact was observed.
+  observedAt DateTime @default(now())
+  createdAt  DateTime @default(now())
+
+  sourceId String
+  source   Source @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@index([sourceId])
+  @@index([entity, category, attribute, observedAt])
 }

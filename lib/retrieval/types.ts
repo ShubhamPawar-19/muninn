@@ -2,6 +2,9 @@ import type { QueryUnderstanding } from "@/lib/memory/retrieval/query-understand
 import type { RetrievedMemory } from "@/lib/memory/retrieval/types";
 import type { RetrievedMessage } from "@/lib/conversations/retrieval/types";
 import type { WebSearchResult } from "@/lib/search/types";
+import type { ValidatedHistoricalEntity } from "@/lib/conversations/retrieval/historical-entities/validators";
+import type { HistoricalResearchResult } from "@/lib/conversations/retrieval/historical-entities/search";
+import type { RetrievedHistoricalResearch } from "@/lib/research-observations/retrieval";
 
 export type WebSearchStatus =
   | "NOT_REQUESTED"
@@ -14,6 +17,7 @@ export interface RetrieveContextInput {
   query: string;
   referenceDate: Date;
   timeZone: string;
+  currentMessageId: string;
 }
 
 export interface RetrievedEvidence {
@@ -23,12 +27,16 @@ export interface RetrievedEvidence {
   conversationContext: RetrievedMessage[];
   webResults: WebSearchResult[];
   webSearchStatus: WebSearchStatus;
+  historicalEntities: ValidatedHistoricalEntity[];
+  historicalResearch: HistoricalResearchResult[];
+  historicalObservations: RetrievedHistoricalResearch[];
 }
 
 export interface RetrieveContextResult {
   evidence: RetrievedEvidence;
   metadata: {
     memoryCount: number;
+    historicalEntityCount: number;
     matchedMessageCount: number;
     contextMessageCount: number;
     webResultCount: number;

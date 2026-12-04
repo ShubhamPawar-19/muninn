@@ -52,6 +52,15 @@ function classifyIntent(
   const normalized = query.toLowerCase();
 
   const historicalPatterns = [
+    /\bwhich products did you give me\b/,
+    /\bwhich products did you recommend\b/,
+    /\bwhich tools did you recommend\b/,
+    /\bwhat products did you recommend\b/,
+    /\bwhat tools did you recommend\b/,
+    /\bwhich ones did you recommend\b/,
+    /\bcompare them with\b/,
+    /\bcompare (?:those|these) options\b/,
+    /\bthe products you gave me\b/,
     /\bwhat did i ask\b/,
     /\bwhat did we discuss\b/,
     /\bwhat did i say\b/,
@@ -185,7 +194,7 @@ function determineRequiredSources(
     /\bchanged\b/,
     /\bchange\b/,
     /\bpricing\b/,
-    /\bprice\b/,
+    /\bprices?\b/,
     /\bcost\b/,
     /\bshipped\b/,
     /\bshipping\b/,

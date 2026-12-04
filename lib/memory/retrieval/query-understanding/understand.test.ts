@@ -217,3 +217,15 @@ test("requires web research for product launch status", () => {
 
   assert.equal(result.requiredSources.web, true);
 });
+
+test("retrieves historical recommendations and current pricing evidence", () => {
+  const result = understandQuery(
+    "Which products did you give me, and what are their current prices? Compare them with the previous prices.",
+    OPTIONS
+  );
+
+  assert.equal(result.intent, "HISTORICAL_RECALL");
+  assert.equal(result.requiredSources.memories, true);
+  assert.equal(result.requiredSources.conversations, true);
+  assert.equal(result.requiredSources.web, true);
+});

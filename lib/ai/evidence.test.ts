@@ -2,7 +2,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { MessageRole, MemoryType } from "@prisma/client";
+import {
+  MessageRole,
+  MemoryType,
+  ObservationCategory,
+  ResearchStatus,
+  Prisma,
+} from "@prisma/client";
 
 import { formatRetrievedEvidence } from "./evidence";
 import type { RetrievedEvidence } from "@/lib/retrieval/types";
@@ -53,6 +59,9 @@ test("formats memories, conversations, and web results with references", () => {
         conversationId: "conversation-1",
       },
     ],
+    historicalEntities: [],
+    historicalResearch: [],
+    historicalObservations: [],
     webResults: [
       {
         title: "PostgreSQL Release Notes",
@@ -107,6 +116,9 @@ test("preserves failed web search status", () => {
     matchedMessages: [],
     conversationContext: [],
     webResults: [],
+    historicalEntities: [],
+    historicalResearch: [],
+    historicalObservations: [],
     webSearchStatus: "FAILED",
   } satisfies RetrievedEvidence;
 
@@ -116,4 +128,245 @@ test("preserves failed web search status", () => {
   assert.equal(payload.searchStatus, "FAILED");
   assert.equal(payload.webResults.length, 0);
   assert.equal(result.references.length, 0);
+});
+
+test("preserves historical entity and web research provenance", () => {
+  const sourceMessageId = "assistant-message-1";
+
+  const webResult = {
+    title: "Example CRM Pricing",
+    url: "https://example.com/pricing",
+    content: "Professional plan costs $50 per user per month.",
+    score: 0.95,
+    publishedDate: "2026-12-01",
+  };
+
+  const evidence = {
+    understanding: {
+      originalQuery: "What changed about the CRM pricing?",
+      searchTerms: ["CRM", "pricing"],
+      entities: ["CRM"],
+      intent: "HISTORICAL_RECALL",
+      temporalConstraint: null,
+      requiredSources: {
+        memories: true,
+        conversations: true,
+        web: true,
+      },
+    },
+    memories: [],
+    matchedMessages: [],
+    conversationContext: [
+      {
+        id: sourceMessageId,
+        role: MessageRole.ASSISTANT,
+        content: "I recommended Example CRM at $40 per user per month.",
+        createdAt: new Date("2026-11-28T08:00:00.000Z"),
+        conversationId: "conversation-1",
+      },
+    ],
+    historicalEntities: [
+      {
+        name: "Example CRM",
+        sourceMessageId,
+        sourceRole: MessageRole.ASSISTANT,
+        sourceQuote: "I recommended Example CRM at $40 per user per month.",
+        sourceCreatedAt: new Date("2026-11-28T08:00:00.000Z"),
+        observations: [
+          {
+            type: "PRICE",
+            value: "$40",
+            sourceQuote: "I recommended Example CRM at $40 per user per month.",
+            planName: null,
+            currency: "USD",
+            billingInterval: "monthly",
+            seatCount: null,
+          },
+        ],
+      },
+    ],
+    historicalResearch: [
+      {
+        entityName: "Example CRM",
+        sourceMessageId,
+        sourceRole: "ASSISTANT",
+        sourceCreatedAt: new Date("2026-11-28T08:00:00.000Z"),
+        queryType: "PRICING",
+        query: "Example CRM current pricing official pricing page",
+        results: [webResult],
+        responseTime: 350,
+        error: null,
+      },
+    ],
+    historicalObservations: [],
+    webResults: [webResult],
+    webSearchStatus: "SUCCESS",
+  } satisfies RetrievedEvidence;
+
+  const result = formatRetrievedEvidence(evidence);
+  const payload = JSON.parse(result.content);
+
+  assert.equal(payload.conversations[0].messageId, sourceMessageId);
+
+  assert.equal(
+    payload.historicalEntities[0].sourceCitationId,
+    "C1"
+  );
+
+  assert.equal(
+    payload.historicalEntities[0].sourceMessageId,
+    sourceMessageId
+  );
+
+  assert.equal(
+    payload.historicalResearch[0].sourceCitationId,
+    "C1"
+  );
+
+  assert.equal(
+    payload.historicalResearch[0].entityName,
+    "Example CRM"
+  );
+
+  assert.equal(
+    payload.historicalResearch[0].queryType,
+    "PRICING"
+  );
+
+  assert.equal(
+    payload.historicalResearch[0].results[0].citationId,
+    "W1"
+  );
+
+  assert.equal(
+    payload.historicalResearch[0].results[0].url,
+    webResult.url
+  );
+
+  assert.deepEqual(
+    result.references.map((reference) => reference.id),
+    ["C1", "W1"]
+  );
+});
+
+
+test("formats persisted historical observations with H citations and provenance", () => {
+  const evidence = {
+    understanding: {
+      originalQuery: "Did Example CRM change its pricing?",
+      searchTerms: ["Example CRM", "pricing"],
+      entities: ["Example CRM"],
+      intent: "HISTORICAL_RECALL",
+      temporalConstraint: null,
+      requiredSources: {
+        memories: true,
+        conversations: true,
+        web: true,
+      },
+    },
+    memories: [],
+    matchedMessages: [],
+    conversationContext: [],
+    historicalEntities: [],
+    historicalResearch: [],
+    historicalObservations: [
+      {
+        id: "research-run-1",
+        query: "Example CRM pricing",
+        status: ResearchStatus.COMPLETED,
+        startedAt: new Date("2026-11-28T08:00:00.000Z"),
+        completedAt: new Date("2026-11-28T08:00:05.000Z"),
+        error: null,
+        createdAt: new Date("2026-11-28T08:00:05.000Z"),
+        message: {
+          id: "message-1",
+          role: MessageRole.USER,
+          createdAt: new Date("2026-11-28T08:00:00.000Z"),
+        },
+        sources: [
+          {
+            id: "source-1",
+            title: "Example CRM Pricing",
+            url: "https://example.com/pricing",
+            domain: "example.com",
+            citationId: "W1",
+            publishedAt: new Date("2026-11-27T00:00:00.000Z"),
+            retrievedAt: new Date("2026-11-28T08:00:04.000Z"),
+            observations: [
+              {
+                id: "observation-1",
+                entity: "Example CRM",
+                category: ObservationCategory.PRICE,
+                attribute: "Professional plan price",
+                value: "$40 per user per month",
+                numericValue: new Prisma.Decimal("40"),
+                currency: "USD",
+                unit: "user/month",
+                plan: "Professional",
+                conditions: null,
+                details: null,
+                evidenceQuote: "Professional plan costs $40 per user per month.",
+                observedAt: new Date("2026-11-28T08:00:04.000Z"),
+                createdAt: new Date("2026-11-28T08:00:05.000Z"),
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    webResults: [],
+    webSearchStatus: "NOT_REQUESTED",
+  } satisfies RetrievedEvidence;
+
+  const result = formatRetrievedEvidence(evidence);
+  const payload = JSON.parse(result.content);
+
+  const historicalRun = payload.historicalObservations[0];
+  const historicalSource = historicalRun.sources[0];
+  const observation = historicalSource.observations[0];
+
+  assert.equal(historicalRun.researchRunId, "research-run-1");
+  assert.equal(historicalRun.query, "Example CRM pricing");
+  assert.equal(historicalRun.status, ResearchStatus.COMPLETED);
+
+  assert.equal(historicalRun.sourceMessage.id, "message-1");
+  assert.equal(historicalRun.sourceMessage.role, MessageRole.USER);
+  assert.equal(
+    historicalRun.sourceMessage.createdAt,
+    "2026-11-28T08:00:00.000Z"
+  );
+
+  assert.equal(historicalSource.citationId, "H1");
+  assert.equal(historicalSource.originalCitationId, "W1");
+  assert.equal(historicalSource.url, "https://example.com/pricing");
+  assert.equal(
+    historicalSource.retrievedAt,
+    "2026-11-28T08:00:04.000Z"
+  );
+
+  assert.equal(observation.entity, "Example CRM");
+  assert.equal(observation.category, ObservationCategory.PRICE);
+  assert.equal(observation.value, "$40 per user per month");
+  assert.equal(observation.numericValue, "40");
+  assert.equal(observation.currency, "USD");
+  assert.equal(observation.plan, "Professional");
+  assert.equal(
+    observation.evidenceQuote,
+    "Professional plan costs $40 per user per month."
+  );
+  assert.equal(
+    observation.observedAt,
+    "2026-11-28T08:00:04.000Z"
+  );
+
+  const historicalReference = result.references.find(
+    (reference) => reference.id === "H1"
+  );
+
+  assert.ok(historicalReference);
+  assert.equal(historicalReference.url, "https://example.com/pricing");
+  assert.equal(
+    historicalReference.content,
+    "Professional plan costs $40 per user per month."
+  );
 });

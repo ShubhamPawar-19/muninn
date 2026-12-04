@@ -28,7 +28,7 @@ export interface ClaimEvidenceResult {
     unresolvedReferenceIds: string[];
 }
 
-const CITATION_PATTERN = /(?:\[([MCW]\d+)\]|【([MCW]\d+)】)/g;
+const CITATION_PATTERN = /(?:\[([HMCW]\d+)\]|【([HMCW]\d+)】)/g;
 
 function getCitationId(match: RegExpMatchArray): string {
     return match[1] ?? match[2];

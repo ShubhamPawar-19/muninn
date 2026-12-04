@@ -86,6 +86,7 @@ test("retrieves memories and conversation evidence for historical questions", as
       query: "What did I ask about PostgreSQL last Tuesday?",
       referenceDate: new Date("2026-11-27T10:00:00.000Z"),
       timeZone: "Asia/Kolkata",
+      currentMessageId: "test-current-message",
     });
 
     assert.equal(result.evidence.understanding.intent, "HISTORICAL_RECALL");
@@ -115,6 +116,7 @@ test("restricts conversation results to the requested date", async () => {
       query: "What did I ask about PostgreSQL last Tuesday?",
       referenceDate: new Date("2026-11-27T10:00:00.000Z"),
       timeZone: "Asia/Kolkata",
+      currentMessageId: "test-current-message",
     });
 
     assert.ok(
@@ -138,6 +140,7 @@ test("does not retrieve another user's evidence", async () => {
       query: "What did I ask about PostgreSQL last Tuesday?",
       referenceDate: new Date("2026-11-27T10:00:00.000Z"),
       timeZone: "Asia/Kolkata",
+      currentMessageId: "test-current-message",
     });
 
     assert.equal(result.evidence.memories.length, 0);
@@ -154,6 +157,7 @@ test("does not search memory or conversations for general questions", async () =
     query: "Explain something interesting.",
     referenceDate: new Date("2026-11-27T10:00:00.000Z"),
     timeZone: "Asia/Kolkata",
+      currentMessageId: "test-current-message",
   });
 
   assert.equal(result.evidence.memories.length, 0);
@@ -224,6 +228,7 @@ test("discovers a release and performs targeted feature research", async () => {
       query: "What is the latest PostgreSQL version?",
       referenceDate: new Date("2026-11-28T10:00:00.000Z"),
       timeZone: "Asia/Kolkata",
+      currentMessageId: "test-current-message",
     },
     { webSearchProvider: fakeProvider }
   );
@@ -266,6 +271,7 @@ test("does not invoke web search for historical-only questions", async () => {
       query: "What did I ask you about PostgreSQL last Tuesday?",
       referenceDate: new Date("2026-11-28T10:00:00.000Z"),
       timeZone: "Asia/Kolkata",
+      currentMessageId: "test-current-message",
     },
     { webSearchProvider: fakeProvider }
   );
@@ -297,6 +303,7 @@ test("does not invoke web search for personal updates", async () => {
         "I'm building a research assistant called Muninn. I prefer PostgreSQL for persistent storage.",
       referenceDate: new Date("2026-12-02T10:00:00.000Z"),
       timeZone: "Asia/Kolkata",
+      currentMessageId: "test-current-message",
     },
     { webSearchProvider: fakeProvider }
   );
@@ -320,6 +327,7 @@ test("preserves retrieval results when web search fails", async () => {
       query: "What is the latest PostgreSQL version?",
       referenceDate: new Date("2026-11-28T10:00:00.000Z"),
       timeZone: "Asia/Kolkata",
+      currentMessageId: "test-current-message",
     },
     { webSearchProvider: fakeProvider }
   );
@@ -359,6 +367,7 @@ test("skips targeted research when no official release is discovered", async () 
       query: "What is the latest PostgreSQL version?",
       referenceDate: new Date("2026-11-28T10:00:00.000Z"),
       timeZone: "Asia/Kolkata",
+      currentMessageId: "test-current-message",
     },
     { webSearchProvider: fakeProvider }
   );
@@ -402,6 +411,7 @@ test("preserves first-stage evidence when targeted research fails", async () => 
       query: "What is the latest PostgreSQL version?",
       referenceDate: new Date("2026-11-28T10:00:00.000Z"),
       timeZone: "Asia/Kolkata",
+      currentMessageId: "test-current-message",
     },
     { webSearchProvider: fakeProvider }
   );
@@ -411,4 +421,81 @@ test("preserves first-stage evidence when targeted research fails", async () => 
   assert.equal(result.evidence.webResults.length, 1);
   assert.equal(result.evidence.webResults[0].url, announcement.url);
   assert.equal(result.metadata.webResultCount, 1);
+});
+
+test("uses LLM candidate selection when keyword search finds no historical matches", async () => {
+  const context = await createTestContext();
+
+  try {
+    await prisma.message.create({
+      data: {
+        conversationId: context.conversation.id,
+        role: MessageRole.USER,
+        content: "Our sales team needs a system to track prospects.",
+        createdAt: new Date("2026-11-24T11:00:00.000Z"),
+      },
+    });
+
+    await prisma.message.create({
+      data: {
+        conversationId: context.conversation.id,
+        role: MessageRole.ASSISTANT,
+        content: "HubSpot and Pipedrive could fit your requirements.",
+        createdAt: new Date("2026-11-24T11:01:00.000Z"),
+      },
+    });
+
+    let selectorCalled = false;
+
+    const result = await retrieveContext(
+      {
+        userId: context.user.id,
+        query: "What did I ask you earlier?",
+        referenceDate: new Date("2026-11-27T10:00:00.000Z"),
+        timeZone: "Asia/Kolkata",
+        currentMessageId: "test-current-message",
+      },
+      {
+        historicalCandidateSelector: async (_query, candidates) => {
+          selectorCalled = true;
+
+          const selected = candidates.filter(
+            (candidate) =>
+              candidate.conversationId === context.conversation.id
+          );
+
+          return {
+            candidates: selected,
+            rejectedIds: [],
+            model: "test-selector",
+          };
+        },
+      }
+    );
+
+    assert.equal(
+      result.evidence.understanding.intent,
+      "HISTORICAL_RECALL"
+    );
+
+    assert.equal(selectorCalled, true);
+
+    assert.ok(
+      result.evidence.matchedMessages.some(
+        (message) =>
+          message.content.includes("HubSpot") ||
+          message.content.includes("track prospects")
+      )
+    );
+
+    assert.ok(
+      result.evidence.matchedMessages.every(
+        (message) => message.id !== "test-current-message"
+      )
+    );
+
+    assert.ok(result.evidence.conversationContext.length > 0);
+  } finally {
+    await prisma.user.delete({ where: { id: context.user.id } });
+  }
 });

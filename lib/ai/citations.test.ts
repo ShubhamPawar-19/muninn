@@ -30,6 +30,13 @@ const references: EvidenceReference[] = [
     url: "https://example.com",
     content: "PostgreSQL 19 release announcement.",
   },
+  {
+    id: "H1",
+    type: "web",
+    title: "Historical pricing observation",
+    url: "https://example.com/old-pricing",
+    content: "Professional plan cost $40 per user per month.",
+  },
 ];
 
 test("accepts citations that exist in retrieved evidence", () => {
@@ -55,12 +62,12 @@ test("rejects citations that do not exist", () => {
 
 test("supports multiple citation types", () => {
   const result = validateCitations(
-    "You previously decided this [M1], discussed it [C1], and current evidence is available [W1].",
+    "You previously decided this [M1], discussed it [C1], current evidence is available [W1], and historical research is available [H1].",
     references
   );
 
   assert.equal(result.referencesValid, true);
-  assert.equal(result.citedReferenceIds.length, 3);
+  assert.equal(result.citedReferenceIds.length, 4);
 });
 
 test("does not count duplicate citations more than once", () => {
@@ -84,12 +91,23 @@ test("returns valid when the answer has no citations", () => {
 
 test("does not recognize malformed citation IDs", () => {
   const result = validateCitations(
-    "These references are malformed [X1] [W-1] [M].",
+    "These references are malformed [X1] [W-1] [M] [H].",
     references
   );
 
   assert.equal(result.referencesValid, true);
   assert.deepEqual(result.citedReferenceIds, []);
+});
+
+test("accepts historical H citations", () => {
+  const result = validateCitations(
+    "The historical price was $40 per user per month [H1].",
+    references
+  );
+
+  assert.equal(result.referencesValid, true);
+  assert.deepEqual(result.citedReferenceIds, ["H1"]);
+  assert.deepEqual(result.invalidReferenceIds, []);
 });
 
 test("associates citations with individual claims", () => {
@@ -188,6 +206,21 @@ test("handles e.g. and i.e. abbreviations", () => {
   ]);
 });
 
+test("associates historical citations with claims", () => {
+  const result = associateClaimsWithCitations(
+    "The historical price was $40 per user per month [H1]."
+  );
+
+  assert.deepEqual(result.claims, [
+    {
+      claim: "The historical price was $40 per user per month",
+      citationIds: ["H1"],
+    },
+  ]);
+
+  assert.deepEqual(result.uncitedClaims, []);
+});
+
 test("resolves a claim to its supporting reference", () => {
   const associations = associateClaimsWithCitations(
     "PostgreSQL 19 was released [W1]."
@@ -206,6 +239,25 @@ test("resolves a claim to its supporting reference", () => {
   assert.equal(
     result.claims[0].references[0].content,
     "PostgreSQL 19 release announcement."
+  );
+});
+
+test("resolves historical citations to their evidence", () => {
+  const associations = associateClaimsWithCitations(
+    "The historical price was $40 per user per month [H1]."
+  );
+
+  const result = resolveClaimEvidence(associations, references);
+
+  assert.equal(result.claims.length, 1);
+  assert.equal(result.claims[0].references[0].id, "H1");
+  assert.equal(
+    result.claims[0].references[0].url,
+    "https://example.com/old-pricing"
+  );
+  assert.equal(
+    result.claims[0].references[0].content,
+    "Professional plan cost $40 per user per month."
   );
 });
 
@@ -275,4 +327,14 @@ test("associates full-width citations with claims", () => {
   ]);
 
   assert.deepEqual(result.uncitedClaims, []);
+});
+
+test("supports full-width historical citations", () => {
+  const result = validateCitations(
+    "The historical price was $40 【H1】.",
+    references
+  );
+
+  assert.equal(result.referencesValid, true);
+  assert.deepEqual(result.citedReferenceIds, ["H1"]);
 });
