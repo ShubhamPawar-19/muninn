@@ -338,3 +338,78 @@ test("supports full-width historical citations", () => {
   assert.equal(result.referencesValid, true);
   assert.deepEqual(result.citedReferenceIds, ["H1"]);
 });
+
+
+test("associates citations placed after sentence punctuation", () => {
+  const result = associateClaimsWithCitations(
+    "You chose PostgreSQL as the database and Prisma as the ORM for Atlas. [C1]"
+  );
+
+  assert.deepEqual(result.claims, [
+    {
+      claim: "You chose PostgreSQL as the database and Prisma as the ORM for Atlas",
+      citationIds: ["C1"],
+    },
+  ]);
+
+  assert.deepEqual(result.uncitedClaims, []);
+});
+
+test("keeps trailing citations attached to the correct sentence", () => {
+  const result = associateClaimsWithCitations(
+    "You chose PostgreSQL [C1]. You selected Prisma [C2]."
+  );
+
+  assert.deepEqual(result.claims, [
+    {
+      claim: "You chose PostgreSQL",
+      citationIds: ["C1"],
+    },
+    {
+      claim: "You selected Prisma",
+      citationIds: ["C2"],
+    },
+  ]);
+
+  assert.deepEqual(result.uncitedClaims, []);
+});
+
+test("supports multiple citations after sentence punctuation", () => {
+  const result = associateClaimsWithCitations(
+    "You chose PostgreSQL. [M1] [C1]"
+  );
+
+  assert.deepEqual(result.claims, [
+    {
+      claim: "You chose PostgreSQL",
+      citationIds: ["M1", "C1"],
+    },
+  ]);
+
+  assert.deepEqual(result.uncitedClaims, []);
+});
+
+test("resolves evidence when citations follow sentence punctuation", () => {
+  const associations = associateClaimsWithCitations(
+    "You chose PostgreSQL. [M1]"
+  );
+
+  const result = resolveClaimEvidence(
+    associations,
+    references
+  );
+
+  assert.equal(result.claims.length, 1);
+  assert.equal(
+    result.claims[0].claim,
+    "You chose PostgreSQL"
+  );
+
+  assert.deepEqual(
+    result.claims[0].references.map((reference) => reference.id),
+    ["M1"]
+  );
+
+  assert.deepEqual(result.uncitedClaims, []);
+  assert.deepEqual(result.unresolvedReferenceIds, []);
+});
