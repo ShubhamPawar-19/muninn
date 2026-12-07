@@ -24,8 +24,9 @@ const STOP_WORDS = new Set([
 ]);
 
 const ENTITY_STOP_WORDS = new Set([
-  "what", "when", "where", "who", "why", "how",
-  "which", "tell", "show", "find", "explain",
+    "what", "when", "where", "who", "why", "how",
+    "which", "tell", "show", "find", "explain",
+    "research",
 ]);
 
 const TEMPORAL_PHRASES = [
@@ -190,7 +191,7 @@ function determineRequiredSources(
 
   const personalUpdatePatterns = [
     /^\s*i(?:'m| am| prefer| use| work| built| decided| want to)\b/i,
-    /^\s*my\s+(?:goal|preference|plan|project)\s+is\b/i,
+/^\s*my\s+(?:goal|preference|plan|project)\s+is\b/i,
   ];
 
   const isPersonalUpdate = personalUpdatePatterns.some((pattern) =>

@@ -115,7 +115,7 @@ export default function Home() {
 
                 <p className="mt-3 max-w-md text-sm leading-6 text-zinc-500">
                   Explore ideas, investigate questions, and build on
-                  what you've researched before.
+                  what you&apos;ve researched before.
                 </p>
 
                 <div className="mt-10 grid w-full max-w-xl gap-3 sm:grid-cols-2">
