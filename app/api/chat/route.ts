@@ -12,6 +12,8 @@ import {
   associateClaimsWithCitations,
   resolveClaimEvidence,
 } from "@/lib/ai/citations";
+import { verifyClaims } from "@/lib/ai/verification/verifier";
+import { enforceVerifiedResponse } from "@/lib/ai/verification/response-guard";
 
 const DEV_USER_ID = "local-dev-user";
 
@@ -147,7 +149,24 @@ EVIDENCE RULES:
     - When the source message is available, preserve its
       original meaning and scope.
 
-17. HISTORICAL DATE ATTRIBUTION:
+17. OFFICIAL SOURCE VERIFICATION:
+    - A source is not official merely because it discusses a vendor.
+    - DISCOVERY sources identify products and vendors.
+      Do not use them as proof of official vendor pricing.
+    - UNVERIFIED sources are third-party or unverified sources.
+      They may provide context, but must never be described as
+      official vendor information.
+    - LIKELY_VENDOR_OWNED means the hostname matches a vendor-name
+      heuristic. It is not proof of official ownership.
+    - Never describe a source as official unless its ownership
+      has been independently verified.
+    - When the user explicitly requests official pricing,
+      prioritize verified vendor-owned pricing pages.
+    - If no verified official source is available, explicitly say:
+      "I could not verify this information from an official source."
+    - Never present third-party pricing as official pricing.
+
+18. HISTORICAL DATE ATTRIBUTION:
     - For questions asking what the user said, decided,
       preferred, or intended on a particular date, use the
       original USER source message's createdAt timestamp.
@@ -163,7 +182,7 @@ EVIDENCE RULES:
     - If the original source date or role is unavailable,
       explicitly qualify the answer instead of guessing.
 
-18. DISTINGUISH USER DECISIONS FROM ASSISTANT SUGGESTIONS:
+19. DISTINGUISH USER DECISIONS FROM ASSISTANT SUGGESTIONS:
     - "The user decided" requires direct USER-originated
       evidence that establishes a decision.
     - "The assistant recommended" requires ASSISTANT-originated
@@ -320,7 +339,6 @@ export async function POST(request: NextRequest) {
     retrieval.evidence.webResults
       .slice(0, 20)
       .forEach((source) => {
-        // Reuse the existing citation for duplicate URLs.
         if (seenResearchUrls.has(source.url)) {
           return;
         }
@@ -331,12 +349,14 @@ export async function POST(request: NextRequest) {
           citationId: `W${researchSources.length + 1}`,
           title: source.title,
           url: source.url,
+          vendorName: source.vendorName ?? null,
+          sourceKind: source.sourceKind ?? "UNVERIFIED",
           content: source.content,
           publishedDate: source.publishedDate,
         });
       });
 
-    // Keep system instructions and evidence controlled by the server.
+    // Generate the initial answer.
     const result = await llm.chat({
       messages: [
         {
@@ -362,11 +382,15 @@ ${formattedEvidence.content}
       maxTokens: 800,
     });
 
-    // Validate citation IDs against the retrieved references.
-    const citationValidation = validateCitations(
-      result.content,
-      formattedEvidence.references
-    );
+    if (!result.content.trim()) {
+      console.error("Muninn: LLM returned an empty response:", {
+        model: result.model,
+        conversationId: conversation.id,
+        userMessageId: userMessage.id,
+      });
+
+      throw new Error("The language model returned an empty response.");
+    }
 
     const claimAssociations = associateClaimsWithCitations(
       result.content
@@ -377,11 +401,41 @@ ${formattedEvidence.content}
       formattedEvidence.references
     );
 
-    // Persist the assistant's response.
+    // Verify semantic support and source attribution.
+    const claimVerification = await verifyClaims(
+      claimEvidence.claims,
+      llm,
+      message
+    );
+
+    // Enforce response-level restrictions after verification.
+    const guardedResponse = enforceVerifiedResponse({
+      query: message,
+      content: result.content,
+      verification: claimVerification,
+    });
+
+    const responseContent = guardedResponse.content;
+
+    if (guardedResponse.blocked) {
+      console.warn("Muninn: response blocked by evidence guard:", {
+        reason: guardedResponse.reason,
+        conversationId: conversation.id,
+        userMessageId: userMessage.id,
+      });
+    }
+
+    // Validate citations against the content that will actually be returned.
+    const citationValidation = validateCitations(
+      responseContent,
+      formattedEvidence.references
+    );
+
+    // Persist the final, guarded assistant response.
     await prisma.message.create({
       data: {
         role: MessageRole.ASSISTANT,
-        content: result.content,
+        content: responseContent,
         conversationId: conversation.id,
       },
     });
@@ -405,7 +459,6 @@ ${formattedEvidence.content}
 
       console.log("Muninn: memory job dispatched:", ids);
     } catch (error) {
-      // Event dispatch failure must not break chat responses.
       console.error(
         "Muninn: failed to dispatch memory job:",
         error
@@ -431,7 +484,6 @@ ${formattedEvidence.content}
 
         console.log("Muninn: research job dispatched:", ids);
       } catch (error) {
-        // Research dispatch failure must not break chat responses.
         console.error(
           "Muninn: failed to dispatch research job:",
           error
@@ -443,23 +495,32 @@ ${formattedEvidence.content}
       conversationId: conversation.id,
       message: {
         role: "assistant",
-        content: result.content,
+        content: responseContent,
       },
       model: result.model,
       references: formattedEvidence.references.map(
         ({ content: _content, ...reference }) => reference
       ),
+      responseGuard: {
+        blocked: guardedResponse.blocked,
+        reason: guardedResponse.reason,
+      },
       citationValidation: {
         referencesValid: citationValidation.referencesValid,
-        semanticSupportVerified: false,
+        semanticSupportVerified:
+          claimVerification.semanticSupportVerified,
+        verificationStatus: claimVerification.status,
         citedReferenceIds: citationValidation.citedReferenceIds,
         invalidReferenceIds: citationValidation.invalidReferenceIds,
-        claims: claimEvidence.claims.map((claim) => ({
+
+        claims: claimVerification.claims.map((claim) => ({
           claim: claim.claim,
-          referenceIds: claim.references.map(
-            (reference) => reference.id
-          ),
+          referenceIds: claim.referenceIds,
+          status: claim.status,
+          attribution: claim.attribution,
+          explanation: claim.explanation,
         })),
+
         uncitedClaims: claimEvidence.uncitedClaims,
         unresolvedReferenceIds: claimEvidence.unresolvedReferenceIds,
       },
