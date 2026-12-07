@@ -84,3 +84,12 @@ test("rejects an invalid discovered version", () => {
         null
     );
 });
+
+test("extracts CRM without treating research as an entity", () => {
+    const understanding = understandQuery(
+        "Research and shortlist 5 CRM tools for a 20-person sales team, including pricing.",
+        OPTIONS
+    );
+
+    assert.deepEqual(understanding.entities, ["CRM"]);
+});

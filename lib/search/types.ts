@@ -1,3 +1,7 @@
+export type ResearchSourceKind =
+  | "DISCOVERY"
+  | "LIKELY_VENDOR_OWNED"
+  | "UNVERIFIED";
 
 export interface WebSearchInput {
   query: string;
@@ -10,6 +14,9 @@ export interface WebSearchResult {
   content: string;
   score: number;
   publishedDate: string | null;
+
+  vendorName?: string | null;
+  sourceKind?: ResearchSourceKind;
 }
 
 export interface WebSearchResponse {

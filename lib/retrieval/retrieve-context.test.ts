@@ -564,3 +564,100 @@ test("uses candidate selection when keyword matches are weak", async () => {
     });
   }
 });
+
+
+test("uses product discovery and vendor research for shortlist requests", async () => {
+    const discoverySource: WebSearchResult = {
+        title: "CRM platforms comparison",
+        url: "https://example.com/crm-comparison",
+        content: "HubSpot, Salesforce and Pipedrive are CRM platforms.",
+        score: 0.9,
+        publishedDate: null,
+    };
+
+    const pricingSource: WebSearchResult = {
+        title: "HubSpot pricing",
+        url: "https://www.hubspot.com/pricing",
+        content: "HubSpot offers paid CRM plans.",
+        score: 0.9,
+        publishedDate: null,
+    };
+
+    let discovererCalled = false;
+    let researcherCalled = false;
+
+    const result = await retrieveContext(
+        {
+            userId: "nonexistent-user",
+            query: "Research and shortlist 5 CRM tools for a 20-person sales team, including pricing.",
+            referenceDate: new Date("2026-12-07T10:00:00.000Z"),
+            timeZone: "Asia/Kolkata",
+            currentMessageId: "test-current-message",
+        },
+        {
+            webSearchProvider: {
+                async search(input) {
+                    throw new Error(
+                        `Unexpected direct search: ${input.query}`
+                    );
+                },
+            },
+
+            productDiscoverer: async ({ query }) => {
+                discovererCalled = true;
+
+                assert.match(query, /shortlist 5 CRM tools/i);
+
+                return {
+                    vendors: [
+                        { name: "HubSpot", reason: "Sales CRM" },
+                        { name: "Salesforce", reason: "Sales CRM" },
+                    ],
+                    results: [discoverySource],
+                    responseTime: 0.2,
+                    failed: false,
+                };
+            },
+
+            productResearcher: async (vendors) => {
+                researcherCalled = true;
+
+                assert.equal(vendors.length, 2);
+
+                return [
+                    {
+                        vendor: vendors[0],
+                        results: [pricingSource],
+                        failedQueries: [],
+                        responseTime: 0.3,
+                    },
+                    {
+                        vendor: vendors[1],
+                        results: [],
+                        failedQueries: [],
+                        responseTime: 0.3,
+                    },
+                ];
+            },
+        }
+    );
+
+    assert.equal(discovererCalled, true);
+    assert.equal(researcherCalled, true);
+
+    assert.equal(result.evidence.webSearchStatus, "PARTIAL");
+    assert.equal(result.evidence.webResults.length, 2);
+    assert.equal(result.metadata.webResultCount, 2);
+
+    assert.ok(
+        result.evidence.webResults.some(
+            (item) => item.url === discoverySource.url
+        )
+    );
+
+    assert.ok(
+        result.evidence.webResults.some(
+            (item) => item.url === pricingSource.url
+        )
+    );
+});

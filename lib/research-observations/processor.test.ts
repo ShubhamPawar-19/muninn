@@ -8,7 +8,7 @@ import {
   type ProcessResearchInput,
 } from "./processor";
 
-import type { PersistResearchInput } from "./persistence";
+import type { PrepareResearchInput } from "./persistence";
 import type { ResearchObservationCandidate } from "./schemas";
 
 const observation: ResearchObservationCandidate = {
@@ -33,6 +33,34 @@ const source = {
   content:
     "The Professional plan costs $49 per user per month.",
   publishedDate: null,
+  vendorName: "Example CRM",
+  sourceKind: "LIKELY_VENDOR_OWNED",
+} as unknown as PrepareResearchInput["sources"][number];
+
+const preparedSource = {
+  id: "source-1",
+  title: "Example CRM Pricing",
+  url: "https://example.com/pricing",
+  snippet:
+    "The Professional plan costs $49 per user per month.",
+  vendorName: "Example CRM",
+  sourceKind: "LIKELY_VENDOR_OWNED" as const,
+  extractionStatus: "PENDING" as const,
+  _count: { observations: 0 },
+};
+
+const claim = {
+  source: {
+    id: "source-1",
+    title: "Example CRM Pricing",
+    url: "https://example.com/pricing",
+    snippet:
+      "The Professional plan costs $49 per user per month.",
+    vendorName: "Example CRM",
+    sourceKind: "LIKELY_VENDOR_OWNED" as const,
+    extractionStatus: "RUNNING" as const,
+  },
+  claimToken: new Date("2026-12-03T10:00:01.000Z"),
 };
 
 function createInput(
@@ -54,7 +82,12 @@ function createDependencies(
   overrides: Partial<ProcessResearchDependencies> = {}
 ): ProcessResearchDependencies {
   return {
-    findExistingResearchResult: async () => null,
+    getOrCreateResearchRun: async () => ({
+      researchRun: { id: "research-run-1" },
+      sources: [preparedSource],
+    }),
+
+    claimResearchSource: async () => claim,
 
     extractResearchObservations: async () => ({
       observations: [],
@@ -62,10 +95,22 @@ function createDependencies(
       model: "test-model",
     }),
 
-    persistResearch: async () => ({
-      researchRun: { id: "research-run-1" },
-      sourceCount: 1,
-      observationCount: 0,
+    completeResearchSource: async (_userId, sourceId, _token, observations) => ({
+      sourceId,
+      observationCount: observations.length,
+    }),
+
+    failResearchSource: async () => ({
+      count: 1,
+    }),
+
+    finalizeResearchRun: async (_researchRunId, webStatus) => ({
+      status:
+        webStatus === "FAILED"
+          ? "FAILED"
+          : webStatus === "PARTIAL"
+            ? "PARTIAL"
+            : "COMPLETED",
     }),
 
     ...overrides,
@@ -74,14 +119,17 @@ function createDependencies(
 
 describe("processResearch", () => {
   it("skips processing when web research was not requested", async () => {
-    let lookupCalled = false;
+    let preparationCalled = false;
     let extractionCalled = false;
-    let persistenceCalled = false;
+    let finalizationCalled = false;
 
     const dependencies = createDependencies({
-      findExistingResearchResult: async () => {
-        lookupCalled = true;
-        return null;
+      getOrCreateResearchRun: async () => {
+        preparationCalled = true;
+        return {
+          researchRun: { id: "research-run-1" },
+          sources: [],
+        };
       },
 
       extractResearchObservations: async () => {
@@ -93,13 +141,9 @@ describe("processResearch", () => {
         };
       },
 
-      persistResearch: async () => {
-        persistenceCalled = true;
-        return {
-          researchRun: { id: "research-run-1" },
-          sourceCount: 0,
-          observationCount: 0,
-        };
+      finalizeResearchRun: async () => {
+        finalizationCalled = true;
+        return { status: "COMPLETED" };
       },
     });
 
@@ -113,25 +157,184 @@ describe("processResearch", () => {
       reason: "Web research was not requested.",
     });
 
-    assert.equal(lookupCalled, false);
+    assert.equal(preparationCalled, false);
     assert.equal(extractionCalled, false);
-    assert.equal(persistenceCalled, false);
+    assert.equal(finalizationCalled, false);
   });
 
-  it("returns an existing research run without repeating extraction", async () => {
-    let extractionCalled = false;
-    let persistenceCalled = false;
+  it("extracts and completes observations for a pending vendor-owned source", async () => {
+    let extractedInput:
+      | {
+          title: string;
+          url: string;
+          content: string;
+          vendorName: string | null;
+          sourceKind: string;
+        }
+      | undefined;
+
+    let completedInput:
+      | {
+          userId: string;
+          sourceId: string;
+          claimToken: Date;
+          observations: ResearchObservationCandidate[];
+        }
+      | undefined;
+
+    let finalizedRunId: string | undefined;
 
     const dependencies = createDependencies({
-      findExistingResearchResult: async (userId, messageId) => {
-        assert.equal(userId, "user-1");
-        assert.equal(messageId, "message-1");
+      extractResearchObservations: async (input) => {
+        extractedInput = input;
 
         return {
-          researchRun: { id: "existing-run" },
-          sourceCount: 2,
-          observationCount: 3,
+          observations: [observation],
+          rejectedCount: 0,
+          model: "test-model",
         };
+      },
+
+      completeResearchSource: async (
+        userId,
+        sourceId,
+        claimToken,
+        observations
+      ) => {
+        completedInput = {
+          userId,
+          sourceId,
+          claimToken,
+          observations,
+        };
+
+        return {
+          sourceId,
+          observationCount: observations.length,
+        };
+      },
+
+      finalizeResearchRun: async (researchRunId, webStatus) => {
+        finalizedRunId = researchRunId;
+        assert.equal(webStatus, "SUCCESS");
+
+        return { status: "COMPLETED" };
+      },
+    });
+
+    const result = await processResearch(
+      createInput(),
+      dependencies
+    );
+
+    assert.deepEqual(extractedInput, {
+      title: "Example CRM Pricing",
+      url: "https://example.com/pricing",
+      content:
+        "The Professional plan costs $49 per user per month.",
+      vendorName: "Example CRM",
+      sourceKind: "LIKELY_VENDOR_OWNED",
+    });
+
+    assert.deepEqual(completedInput, {
+      userId: "user-1",
+      sourceId: "source-1",
+      claimToken: claim.claimToken,
+      observations: [observation],
+    });
+
+    assert.equal(finalizedRunId, "research-run-1");
+
+    assert.deepEqual(result, {
+      skipped: false,
+      alreadyProcessed: false,
+      researchRunId: "research-run-1",
+      status: "COMPLETED",
+      sourceCount: 1,
+      observationCount: 1,
+      skippedSources: [],
+    });
+  });
+
+  it("does not extract observations from discovery sources", async () => {
+    let extractionCalled = false;
+    let completedObservations:
+      | ResearchObservationCandidate[]
+      | undefined;
+
+    const discoveryPreparedSource = {
+      ...preparedSource,
+      vendorName: null,
+      sourceKind: "DISCOVERY" as const,
+    };
+
+    const discoveryClaim = {
+      ...claim,
+      source: {
+        ...claim.source,
+        vendorName: null,
+        sourceKind: "DISCOVERY" as const,
+      },
+    };
+
+    const dependencies = createDependencies({
+      getOrCreateResearchRun: async () => ({
+        researchRun: { id: "discovery-run" },
+        sources: [discoveryPreparedSource],
+      }),
+
+      claimResearchSource: async () => discoveryClaim,
+
+      extractResearchObservations: async () => {
+        extractionCalled = true;
+        return {
+          observations: [observation],
+          rejectedCount: 0,
+          model: "test-model",
+        };
+      },
+
+      completeResearchSource: async (_userId, sourceId, _token, observations) => {
+        completedObservations = observations;
+        return {
+          sourceId,
+          observationCount: observations.length,
+        };
+      },
+    });
+
+    const result = await processResearch(
+      createInput(),
+      dependencies
+    );
+
+    assert.equal(extractionCalled, false);
+    assert.deepEqual(completedObservations, []);
+    assert.deepEqual(result.skippedSources, [
+      "https://example.com/pricing",
+    ]);
+    assert.equal(result.observationCount, 0);
+  });
+
+  it("does not re-extract a source already marked COMPLETED", async () => {
+    let claimCalled = false;
+    let extractionCalled = false;
+
+    const dependencies = createDependencies({
+      getOrCreateResearchRun: async () => ({
+        researchRun: { id: "existing-run" },
+        sources: [
+          {
+            ...preparedSource,
+            extractionStatus: "COMPLETED",
+            _count: { observations: 2 },
+          },
+        ],
+      }),
+
+      claimResearchSource: async () => {
+        claimCalled = true;
+        return claim;
       },
 
       extractResearchObservations: async () => {
@@ -142,15 +345,6 @@ describe("processResearch", () => {
           model: "test-model",
         };
       },
-
-      persistResearch: async () => {
-        persistenceCalled = true;
-        return {
-          researchRun: { id: "new-run" },
-          sourceCount: 0,
-          observationCount: 0,
-        };
-      },
     });
 
     const result = await processResearch(
@@ -158,25 +352,141 @@ describe("processResearch", () => {
       dependencies
     );
 
+    assert.equal(claimCalled, false);
+    assert.equal(extractionCalled, false);
+
     assert.deepEqual(result, {
       skipped: false,
-      alreadyProcessed: true,
+      alreadyProcessed: false,
       researchRunId: "existing-run",
-      sourceCount: 2,
-      observationCount: 3,
+      status: "COMPLETED",
+      sourceCount: 1,
+      observationCount: 2,
+      skippedSources: ["https://example.com/pricing"],
     });
-
-    assert.equal(extractionCalled, false);
-    assert.equal(persistenceCalled, false);
   });
 
-  it("extracts observations and persists a successful research run", async () => {
-    const extractedSources: string[] = [];
-    const persistedInputs: PersistResearchInput[] = [];
+  it("marks an extraction failure and throws so the job can retry", async () => {
+    let failedSourceId: string | undefined;
+    let finalized = false;
 
     const dependencies = createDependencies({
-      extractResearchObservations: async (sourceInput) => {
-        extractedSources.push(sourceInput.url);
+      extractResearchObservations: async () => {
+        throw new Error("Test extraction failure");
+      },
+
+      failResearchSource: async (sourceId, claimToken, error) => {
+        failedSourceId = sourceId;
+
+        assert.equal(sourceId, "source-1");
+        assert.equal(claimToken, claim.claimToken);
+        assert.match(String(error), /Test extraction failure/);
+
+        return { count: 1 };
+      },
+
+      finalizeResearchRun: async (_runId, webStatus) => {
+        finalized = true;
+        assert.equal(webStatus, "SUCCESS");
+
+        return { status: "FAILED" };
+      },
+    });
+
+    await assert.rejects(
+      processResearch(createInput(), dependencies),
+      /Research extraction failed for 1 source/
+    );
+
+    assert.equal(failedSourceId, "source-1");
+    assert.equal(finalized, true);
+  });
+
+  it("retries only the failed source while preserving completed sources", async () => {
+    type SourceState = {
+      id: string;
+      url: string;
+      status: "PENDING" | "RUNNING" | "COMPLETED" | "FAILED";
+      observationCount: number;
+    };
+
+    const states: SourceState[] = [
+      {
+        id: "source-1",
+        url: "https://example.com/first",
+        status: "PENDING",
+        observationCount: 0,
+      },
+      {
+        id: "source-2",
+        url: "https://example.com/second",
+        status: "PENDING",
+        observationCount: 0,
+      },
+    ];
+
+    const extractionCalls: string[] = [];
+
+    const dependencies = createDependencies({
+      getOrCreateResearchRun: async () => ({
+        researchRun: { id: "retry-run" },
+        sources: states.map((state) => ({
+          id: state.id,
+          title: state.id,
+          url: state.url,
+          snippet:
+            "The Professional plan costs $49 per user per month.",
+          vendorName: "Example CRM",
+          sourceKind: "LIKELY_VENDOR_OWNED" as const,
+          extractionStatus: state.status,
+          _count: { observations: state.observationCount },
+        })),
+      }),
+
+      claimResearchSource: async (sourceId) => {
+        const state = states.find((item) => item.id === sourceId);
+
+        if (!state) return null;
+
+        if (
+          state.status !== "PENDING" &&
+          state.status !== "FAILED"
+        ) {
+          return null;
+        }
+
+        state.status = "RUNNING";
+
+        return {
+          source: {
+            id: state.id,
+            title: state.id,
+            url: state.url,
+            snippet:
+              "The Professional plan costs $49 per user per month.",
+            vendorName: "Example CRM",
+            sourceKind: "LIKELY_VENDOR_OWNED" as const,
+            extractionStatus: "RUNNING" as const,
+          },
+          claimToken: new Date(
+            state.id === "source-1"
+              ? "2026-12-03T10:00:01.000Z"
+              : "2026-12-03T10:00:02.000Z"
+          ),
+        };
+      },
+
+      extractResearchObservations: async ({ url }) => {
+        extractionCalls.push(url);
+
+        if (
+          url.endsWith("/second") &&
+          extractionCalls.filter(
+            (item) => item.endsWith("/second")
+          ).length === 1
+        ) {
+          throw new Error("Temporary extraction failure");
+        }
 
         return {
           observations: [observation],
@@ -185,15 +495,91 @@ describe("processResearch", () => {
         };
       },
 
-      persistResearch: async (input) => {
-        persistedInputs.push(input);
+      completeResearchSource: async (
+        _userId,
+        sourceId,
+        _token,
+        observations
+      ) => {
+        const state = states.find((item) => item.id === sourceId)!;
+
+        state.status = "COMPLETED";
+        state.observationCount = observations.length;
 
         return {
-          researchRun: { id: "research-run-1" },
-          sourceCount: input.sources.length,
-          observationCount: 1,
+          sourceId,
+          observationCount: observations.length,
         };
       },
+
+      failResearchSource: async (sourceId) => {
+        const state = states.find((item) => item.id === sourceId)!;
+        state.status = "FAILED";
+
+        return { count: 1 };
+      },
+
+      finalizeResearchRun: async () => ({
+        status: states.every((state) => state.status === "COMPLETED")
+          ? "COMPLETED"
+          : "PARTIAL",
+      }),
+    });
+
+    // First invocation: source 1 succeeds; source 2 fails.
+    await assert.rejects(
+      processResearch(
+        createInput({
+          sources: [source, source],
+        }),
+        dependencies
+      ),
+      /Research extraction failed for 1 source/
+    );
+
+    assert.equal(states[0].status, "COMPLETED");
+    assert.equal(states[0].observationCount, 1);
+    assert.equal(states[1].status, "FAILED");
+
+    // Second invocation: only source 2 should be extracted again.
+    const result = await processResearch(
+      createInput({
+        sources: [source, source],
+      }),
+      dependencies
+    );
+
+    assert.deepEqual(extractionCalls, [
+      "https://example.com/first",
+      "https://example.com/second",
+      "https://example.com/second",
+    ]);
+
+    assert.equal(states[0].status, "COMPLETED");
+    assert.equal(states[1].status, "COMPLETED");
+
+    assert.equal(result.observationCount, 2);
+    assert.equal(result.status, "COMPLETED");
+  });
+
+  it("does not fail when another worker already owns the source claim", async () => {
+    let extractionCalled = false;
+
+    const dependencies = createDependencies({
+      claimResearchSource: async () => null,
+
+      extractResearchObservations: async () => {
+        extractionCalled = true;
+        return {
+          observations: [],
+          rejectedCount: 0,
+          model: "test-model",
+        };
+      },
+
+      finalizeResearchRun: async () => ({
+        status: "RUNNING",
+      }),
     });
 
     const result = await processResearch(
@@ -201,61 +587,34 @@ describe("processResearch", () => {
       dependencies
     );
 
-    assert.deepEqual(extractedSources, [
-      "https://example.com/pricing",
-    ]);
-
-    assert.equal(persistedInputs.length, 1);
-
-    const persisted = persistedInputs[0];
-
-    assert.equal(persisted.status, "COMPLETED");
-    assert.equal(persisted.userId, "user-1");
-    assert.equal(persisted.messageId, "message-1");
-    assert.equal(persisted.query, "Research CRM pricing");
-    assert.equal(persisted.error, null);
-    assert.equal(persisted.sources.length, 1);
-
-    assert.deepEqual(persisted.observations, [
-      {
-        sourceUrl: "https://example.com/pricing",
-        observations: [observation],
-      },
-    ]);
-
-    assert.equal(
-      persisted.startedAt.toISOString(),
-      "2026-12-03T10:00:00.000Z"
-    );
-
-    assert.equal(
-      persisted.completedAt.toISOString(),
-      "2026-12-03T10:00:05.000Z"
-    );
+    assert.equal(extractionCalled, false);
 
     assert.deepEqual(result, {
       skipped: false,
       alreadyProcessed: false,
       researchRunId: "research-run-1",
+      status: "RUNNING",
       sourceCount: 1,
-      observationCount: 1,
+      observationCount: 0,
+      skippedSources: ["https://example.com/pricing"],
     });
   });
 
-  it("preserves sources when observation extraction fails", async () => {
-    const persistedInputs: PersistResearchInput[] = [];
+  it("treats zero extracted observations as a successful extraction", async () => {
+    let completionCalled = false;
 
     const dependencies = createDependencies({
-      extractResearchObservations: async () => {
-        throw new Error("Test extraction failure");
-      },
+      extractResearchObservations: async () => ({
+        observations: [],
+        rejectedCount: 0,
+        model: "test-model",
+      }),
 
-      persistResearch: async (input) => {
-        persistedInputs.push(input);
+      completeResearchSource: async (_userId, sourceId) => {
+        completionCalled = true;
 
         return {
-          researchRun: { id: "research-run-2" },
-          sourceCount: input.sources.length,
+          sourceId,
           observationCount: 0,
         };
       },
@@ -266,33 +625,31 @@ describe("processResearch", () => {
       dependencies
     );
 
-    assert.equal(persistedInputs.length, 1);
-    assert.equal(persistedInputs[0].sources.length, 1);
-    assert.deepEqual(persistedInputs[0].observations, []);
-
-    assert.equal(result.researchRunId, "research-run-2");
-    assert.equal(result.sourceCount, 1);
+    assert.equal(completionCalled, true);
     assert.equal(result.observationCount, 0);
+    assert.equal(result.status, "COMPLETED");
   });
 
-  it("maps PARTIAL and FAILED statuses correctly", async () => {
-    const persistedInputs: PersistResearchInput[] = [];
+  it("passes PARTIAL and FAILED web statuses to finalization", async () => {
+    const receivedStatuses: string[] = [];
 
     const dependencies = createDependencies({
-      persistResearch: async (input) => {
-        persistedInputs.push(input);
+      getOrCreateResearchRun: async () => ({
+        researchRun: { id: "empty-run" },
+        sources: [],
+      }),
+
+      finalizeResearchRun: async (_runId, webStatus) => {
+        receivedStatuses.push(webStatus);
 
         return {
-          researchRun: {
-            id: `run-${persistedInputs.length}`,
-          },
-          sourceCount: 0,
-          observationCount: 0,
+          status:
+            webStatus === "FAILED" ? "FAILED" : "PARTIAL",
         };
       },
     });
 
-    await processResearch(
+    const partialResult = await processResearch(
       createInput({
         status: "PARTIAL",
         sources: [],
@@ -300,7 +657,7 @@ describe("processResearch", () => {
       dependencies
     );
 
-    await processResearch(
+    const failedResult = await processResearch(
       createInput({
         status: "FAILED",
         sources: [],
@@ -308,15 +665,8 @@ describe("processResearch", () => {
       dependencies
     );
 
-    assert.equal(persistedInputs.length, 2);
-
-    assert.equal(persistedInputs[0].status, "PARTIAL");
-    assert.equal(persistedInputs[0].error, null);
-
-    assert.equal(persistedInputs[1].status, "FAILED");
-    assert.equal(
-      persistedInputs[1].error,
-      "Web research failed."
-    );
+    assert.deepEqual(receivedStatuses, ["PARTIAL", "FAILED"]);
+    assert.equal(partialResult.status, "PARTIAL");
+    assert.equal(failedResult.status, "FAILED");
   });
 });

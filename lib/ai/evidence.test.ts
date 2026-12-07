@@ -370,3 +370,191 @@ test("formats persisted historical observations with H citations and provenance"
     "Professional plan costs $40 per user per month."
   );
 });
+
+
+test("preserves original source role and message ID for memory references", () => {
+  const evidence = {
+    understanding: {
+      originalQuery: "What did we decide?",
+      searchTerms: ["decide"],
+      entities: [],
+      intent: "HISTORICAL_RECALL",
+      temporalConstraint: null,
+      requiredSources: {
+        memories: true,
+        conversations: true,
+        web: false,
+      },
+    },
+    memories: [
+      {
+        id: "memory-user",
+        type: MemoryType.DECISION,
+        content: "The user chose PostgreSQL.",
+        sourceQuote: "I chose PostgreSQL.",
+        temporalText: null,
+        occurredAt: null,
+        validFrom: null,
+        validTo: null,
+        confidence: 0.95,
+        sourceMessageId: "user-message-1",
+        sourceMessage: {
+          id: "user-message-1",
+          role: "USER",
+          content: "I chose PostgreSQL.",
+          createdAt: new Date("2026-11-28T08:00:00.000Z"),
+        },
+        createdAt: new Date("2026-11-28T08:00:00.000Z"),
+        score: 1,
+      },
+      {
+        id: "memory-assistant",
+        type: MemoryType.PREFERENCE,
+        content: "The assistant recommended PostgreSQL.",
+        sourceQuote: "I recommend PostgreSQL.",
+        temporalText: null,
+        occurredAt: null,
+        validFrom: null,
+        validTo: null,
+        confidence: 0.9,
+        sourceMessageId: "assistant-message-1",
+        sourceMessage: {
+          id: "assistant-message-1",
+          role: "ASSISTANT",
+          content: "I recommend PostgreSQL.",
+          createdAt: new Date("2026-11-28T09:00:00.000Z"),
+        },
+        createdAt: new Date("2026-11-28T09:00:00.000Z"),
+        score: 0.9,
+      },
+    ],
+    matchedMessages: [],
+    conversationContext: [],
+    historicalEntities: [],
+    historicalResearch: [],
+    historicalObservations: [],
+    webResults: [],
+    webSearchStatus: "NOT_REQUESTED",
+  } satisfies RetrievedEvidence;
+
+  const result = formatRetrievedEvidence(evidence);
+
+  assert.equal(result.references[0].sourceRole, "USER");
+  assert.equal(result.references[0].sourceMessageId, "user-message-1");
+  assert.equal(result.references[0].sourceQuote, "I chose PostgreSQL.");
+
+  assert.equal(result.references[1].sourceRole, "ASSISTANT");
+  assert.equal(
+    result.references[1].sourceMessageId,
+    "assistant-message-1"
+  );
+  assert.equal(
+    result.references[1].sourceQuote,
+    "I recommend PostgreSQL."
+  );
+});
+
+test("preserves original role and message ID for conversation references", () => {
+  const evidence = {
+    understanding: {
+      originalQuery: "What happened?",
+      searchTerms: ["happened"],
+      entities: [],
+      intent: "HISTORICAL_RECALL",
+      temporalConstraint: null,
+      requiredSources: {
+        memories: false,
+        conversations: true,
+        web: false,
+      },
+    },
+    memories: [],
+    matchedMessages: [],
+    conversationContext: [
+      {
+        id: "user-message-1",
+        role: MessageRole.USER,
+        content: "I selected PostgreSQL.",
+        createdAt: new Date("2026-11-28T08:00:00.000Z"),
+        conversationId: "conversation-1",
+      },
+      {
+        id: "assistant-message-1",
+        role: MessageRole.ASSISTANT,
+        content: "I recommended PostgreSQL.",
+        createdAt: new Date("2026-11-28T08:01:00.000Z"),
+        conversationId: "conversation-1",
+      },
+    ],
+    historicalEntities: [],
+    historicalResearch: [],
+    historicalObservations: [],
+    webResults: [],
+    webSearchStatus: "NOT_REQUESTED",
+  } satisfies RetrievedEvidence;
+
+  const result = formatRetrievedEvidence(evidence);
+
+  assert.equal(result.references[0].sourceRole, MessageRole.USER);
+  assert.equal(
+    result.references[0].sourceMessageId,
+    "user-message-1"
+  );
+  assert.equal(
+    result.references[0].sourceQuote,
+    "I selected PostgreSQL."
+  );
+
+  assert.equal(result.references[1].sourceRole, MessageRole.ASSISTANT);
+  assert.equal(
+    result.references[1].sourceMessageId,
+    "assistant-message-1"
+  );
+  assert.equal(
+    result.references[1].sourceQuote,
+    "I recommended PostgreSQL."
+  );
+});
+
+test("does not assign conversation provenance to web references", () => {
+  const evidence = {
+    understanding: {
+      originalQuery: "What is PostgreSQL?",
+      searchTerms: ["PostgreSQL"],
+      entities: ["PostgreSQL"],
+      intent: "FACT_LOOKUP",
+      temporalConstraint: null,
+      requiredSources: {
+        memories: false,
+        conversations: false,
+        web: true,
+      },
+    },
+    memories: [],
+    matchedMessages: [],
+    conversationContext: [],
+    historicalEntities: [],
+    historicalResearch: [],
+    historicalObservations: [],
+    webResults: [
+      {
+        title: "PostgreSQL Documentation",
+        url: "https://www.postgresql.org/docs/",
+        content: "PostgreSQL is an open-source relational database.",
+        score: 0.95,
+        publishedDate: null,
+      },
+    ],
+    webSearchStatus: "SUCCESS",
+  } satisfies RetrievedEvidence;
+
+  const result = formatRetrievedEvidence(evidence);
+  const webReference = result.references[0];
+
+  assert.equal(webReference.id, "W1");
+  assert.equal(webReference.type, "web");
+  assert.equal(webReference.url, "https://www.postgresql.org/docs/");
+  assert.equal(webReference.sourceRole, undefined);
+  assert.equal(webReference.sourceMessageId, undefined);
+  assert.equal(webReference.sourceQuote, undefined);
+});

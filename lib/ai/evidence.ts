@@ -1,4 +1,9 @@
 
+import type {
+    MessageRole,
+    ResearchSourceKind,
+} from "@prisma/client";
+
 import type { RetrievedEvidence } from "@/lib/retrieval/types";
 
 export interface EvidenceReference {
@@ -7,6 +12,16 @@ export interface EvidenceReference {
     title: string;
     url?: string;
     content: string;
+    officialOwnershipVerified?: boolean;
+
+    // Original conversation and memory provenance.
+    sourceRole?: MessageRole;
+    sourceMessageId?: string;
+    sourceQuote?: string;
+
+    // Web-source provenance.
+    vendorName?: string | null;
+    sourceKind?: ResearchSourceKind;
 }
 
 export interface FormattedEvidence {
@@ -40,6 +55,11 @@ export function formatRetrievedEvidence(
                 type: "memory",
                 title: memory.type,
                 content: truncate(memory.content),
+                sourceRole: memory.sourceMessage.role,
+                sourceMessageId: memory.sourceMessage.id,
+                sourceQuote: memory.sourceQuote
+                    ? truncate(memory.sourceQuote)
+                    : undefined,
             });
 
             return {
@@ -74,6 +94,9 @@ export function formatRetrievedEvidence(
                 type: "conversation",
                 title: `${message.role} message`,
                 content: truncate(message.content),
+                sourceRole: message.role,
+                sourceMessageId: message.id,
+                sourceQuote: truncate(message.content),
             });
 
             return {
@@ -94,6 +117,8 @@ export function formatRetrievedEvidence(
         content: string;
         score: number;
         publishedDate: string | null;
+        vendorName: string | null;
+        sourceKind: ResearchSourceKind;
     }> = [];
 
     evidence.webResults
@@ -105,6 +130,8 @@ export function formatRetrievedEvidence(
             }
 
             const id = `W${webResults.length + 1}`;
+            const vendorName = result.vendorName ?? null;
+            const sourceKind = result.sourceKind ?? "UNVERIFIED";
 
             webCitationIds.set(result.url, id);
 
@@ -114,6 +141,8 @@ export function formatRetrievedEvidence(
                 title: result.title,
                 url: result.url,
                 content: truncate(result.content),
+                vendorName,
+                sourceKind,
             });
 
             webResults.push({
@@ -123,6 +152,8 @@ export function formatRetrievedEvidence(
                 content: truncate(result.content),
                 score: result.score,
                 publishedDate: result.publishedDate,
+                vendorName,
+                sourceKind,
             });
         });
 

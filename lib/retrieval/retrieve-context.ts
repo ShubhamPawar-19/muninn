@@ -12,7 +12,11 @@ import type {
     WebSearchProvider,
     WebSearchResult,
 } from "@/lib/search/types";
-
+import {
+    discoverProducts,
+    researchDiscoveredProducts,
+    isProductDiscoveryQuery,
+} from "@/lib/search/product-discovery";
 import { rankWebResults } from "@/lib/search/ranking";
 
 import type {
@@ -164,8 +168,11 @@ export async function retrieveContext(
         ) => ReturnType<typeof extractHistoricalEntities>;
         historicalCandidateRetriever?: typeof getHistoricalConversationCandidates;
         historicalCandidateSelector?: typeof selectRelevantHistoricalCandidates;
+        productDiscoverer?: typeof discoverProducts;
+        productResearcher?: typeof researchDiscoveredProducts;
     } = {}
 ): Promise<RetrieveContextResult> {
+
     if (!input.userId.trim()) {
         throw new Error("A user ID is required for retrieval.");
     }
@@ -173,12 +180,26 @@ export async function retrieveContext(
     const searchProvider =
         dependencies.webSearchProvider ?? webSearch;
 
+    const productDiscoverer =
+        dependencies.productDiscoverer ?? discoverProducts;
+
+    const productResearcher =
+        dependencies.productResearcher ?? researchDiscoveredProducts;
+
     const understanding = understandQuery(input.query, {
         referenceDate: input.referenceDate,
         timeZone: input.timeZone,
     });
 
     const plannedWebQuery = planWebSearchQuery(understanding);
+
+    const shouldRunProductDiscovery =
+        isProductDiscoveryQuery(input.query) &&
+        understanding.requiredSources.web;
+
+    const webQuery = shouldRunProductDiscovery
+        ? input.query
+        : plannedWebQuery;
 
     const {
         searchTerms,
@@ -246,19 +267,141 @@ export async function retrieveContext(
         : Promise.resolve([]);
 
     // General web research, including PostgreSQL release discovery.
-    const webPromise = plannedWebQuery
+
+    const webPromise = webQuery
         ? (async () => {
+            // Product discovery: discover vendors, then research each vendor.
+            if (shouldRunProductDiscovery) {
+                try {
+                    const discovery = await productDiscoverer({
+                        query: input.query,
+                        searchProvider,
+                    });
+
+                    if (discovery.failed) {
+                        return {
+                            result: {
+                                query: input.query,
+                                results: discovery.results,
+                                responseTime: discovery.responseTime,
+                            },
+                            status: "FAILED" as const,
+                            error: "Product discovery search failed.",
+                        };
+                    }
+
+                    if (discovery.vendors.length === 0) {
+                        return {
+                            result: {
+                                query: input.query,
+                                results: discovery.results,
+                                responseTime: discovery.responseTime,
+                            },
+                            status: "PARTIAL" as const,
+                            error: "No evidence-supported vendors were discovered.",
+                        };
+                    }
+
+                    const vendorResearch = await productResearcher(
+                        discovery.vendors,
+                        searchProvider
+                    );
+
+                    const uniqueResults = new Map<
+                        string,
+                        WebSearchResult
+                    >();
+
+                    for (const result of discovery.results) {
+                        uniqueResults.set(result.url, {
+                            ...result,
+                            vendorName: null,
+                            sourceKind: "DISCOVERY",
+                        });
+                    }
+
+                    let additionalResponseTime = 0;
+                    let hasAdditionalResponseTime = false;
+                    let failedSearchCount = 0;
+                    let vendorsWithoutResults = 0;
+
+                    for (const research of vendorResearch) {
+                        failedSearchCount += research.failedQueries.length;
+
+                        if (research.results.length === 0) {
+                            vendorsWithoutResults++;
+                        }
+
+                        if (research.responseTime !== null) {
+                            additionalResponseTime += research.responseTime;
+                            hasAdditionalResponseTime = true;
+                        }
+
+                        for (const result of research.results) {
+                            if (!uniqueResults.has(result.url)) {
+                                uniqueResults.set(result.url, result);
+                            }
+                        }
+                    }
+
+                    const responseTime =
+                        discovery.responseTime !== null &&
+                            hasAdditionalResponseTime
+                            ? discovery.responseTime + additionalResponseTime
+                            : discovery.responseTime ??
+                            (hasAdditionalResponseTime
+                                ? additionalResponseTime
+                                : null);
+
+                    const isPartial =
+                        failedSearchCount > 0 ||
+                        vendorsWithoutResults > 0;
+
+                    return {
+                        result: {
+                            query: input.query,
+                            results: [...uniqueResults.values()],
+                            responseTime,
+                        },
+                        status: isPartial
+                            ? "PARTIAL" as const
+                            : "SUCCESS" as const,
+                        error: isPartial
+                            ? `${failedSearchCount} searches failed and ${vendorsWithoutResults} vendors returned no research results.`
+                            : null,
+                    };
+                } catch (error) {
+                    console.error(
+                        "Muninn product discovery failed:",
+                        error
+                    );
+
+                    return {
+                        result: {
+                            query: input.query,
+                            results: [],
+                            responseTime: null,
+                        },
+                        status: "FAILED" as const,
+                        error: error instanceof Error
+                            ? error.message
+                            : "Product discovery failed.",
+                    };
+                }
+            }
+
+            // Existing general research and PostgreSQL release discovery.
             let firstResult;
 
             try {
                 firstResult = await searchProvider.search({
-                    query: plannedWebQuery,
+                    query: webQuery,
                     maxResults: 5,
                 });
             } catch (error) {
                 return {
                     result: {
-                        query: plannedWebQuery,
+                        query: webQuery,
                         results: [],
                         responseTime: null,
                     },
@@ -361,6 +504,7 @@ export async function retrieveContext(
             error: null,
         });
 
+
     // First retrieve memories, conversations, and general web evidence.
     const [
         memoryResult,
@@ -392,7 +536,7 @@ export async function retrieveContext(
         )
         .slice(0, CONVERSATION_LIMIT);
 
-        // Fall back to bounded LLM-based candidate retrieval when
+    // Fall back to bounded LLM-based candidate retrieval when
     // keyword search returns no matches or only weak matches.
     if (
         understanding.intent === "HISTORICAL_RECALL" &&

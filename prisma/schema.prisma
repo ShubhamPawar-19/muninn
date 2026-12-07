@@ -32,6 +32,25 @@ enum ResearchStatus {
   FAILED
 }
 
+enum ResearchSourceKind {
+  DISCOVERY
+  LIKELY_VENDOR_OWNED
+  UNVERIFIED
+}
+
+enum ResearchWebStatus {
+  SUCCESS
+  PARTIAL
+  FAILED
+}
+
+enum ResearchExtractionStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
 enum MemoryType {
   FACT
   EVENT
@@ -92,9 +111,16 @@ model Message {
 }
 
 model ResearchRun {
-  id          String         @id @default(cuid())
-  query       String         @db.Text
-  status      ResearchStatus @default(PENDING)
+  id        String         @id @default(cuid())
+  query     String         @db.Text
+  status    ResearchStatus @default(PENDING)
+
+  // Original web-search outcome, preserved for recovery.
+  webStatus ResearchWebStatus?
+
+  // Recovery scheduler cooldown.
+  recoveryScheduledAt DateTime?
+
   startedAt   DateTime?
   completedAt DateTime?
   error       String?        @db.Text
@@ -117,6 +143,18 @@ model Source {
   retrievedAt DateTime  @default(now())
   citationId  String?
 
+    // Product research provenance.
+  vendorName String?
+  sourceKind ResearchSourceKind @default(UNVERIFIED)
+
+  // Research observation extraction lifecycle.
+  extractionStatus ResearchExtractionStatus @default(PENDING)
+  attemptCount     Int                       @default(0)
+  lastError        String?                   @db.Text
+  startedAt        DateTime?
+  completedAt      DateTime?
+  updatedAt        DateTime                  @default(now()) @updatedAt
+
   observations ResearchObservation[]
 
   researchRunId String
@@ -125,6 +163,7 @@ model Source {
   @@unique([researchRunId, url])
   @@unique([researchRunId, citationId])
   @@index([researchRunId])
+  @@index([extractionStatus, updatedAt])
 }
 
 model Memory {
