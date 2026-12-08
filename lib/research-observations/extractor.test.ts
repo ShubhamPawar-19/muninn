@@ -1,3 +1,4 @@
+
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
 
@@ -12,7 +13,7 @@ import { extractResearchObservations } from "./extractor";
 class MockLLMProvider implements LLMProvider {
   public calls = 0;
 
-  constructor(private readonly output: string) {}
+  constructor(private readonly output: string) { }
 
   async chat(_request: ChatRequest): Promise<ChatResponse> {
     this.calls++;
@@ -68,6 +69,29 @@ describe("extractResearchObservations", () => {
     assert.equal(provider.calls, 1);
   });
 
+  it("normalizes string details into a structured note object", async () => {
+    const detailsText = "Up to 65% off for new customers";
+
+    const provider = new MockLLMProvider(
+      JSON.stringify({
+        observations: [
+          {
+            ...validObservation,
+            details: detailsText,
+          },
+        ],
+      })
+    );
+
+    const result = await extractResearchObservations(source, provider);
+
+    assert.equal(result.observations.length, 1);
+    assert.deepEqual(result.observations[0].details, {
+      note: detailsText,
+    });
+    assert.equal(result.rejectedCount, 0);
+  });
+
   it("rejects observations with fabricated evidence quotes", async () => {
     const provider = new MockLLMProvider(
       JSON.stringify({
@@ -95,6 +119,17 @@ describe("extractResearchObservations", () => {
     await assert.rejects(
       () => extractResearchObservations(source, provider),
       /invalid JSON/
+    );
+  });
+
+  it("rejects a bare JSON array instead of the required object", async () => {
+    const provider = new MockLLMProvider(
+      JSON.stringify([validObservation])
+    );
+
+    await assert.rejects(
+      () => extractResearchObservations(source, provider),
+      /invalid schema/
     );
   });
 
@@ -144,5 +179,7 @@ describe("extractResearchObservations", () => {
 
     assert.equal(result.observations.length, 0);
     assert.equal(result.rejectedCount, 0);
+    assert.equal(result.model, "mock-model");
+    assert.equal(provider.calls, 1);
   });
 });

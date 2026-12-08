@@ -269,8 +269,12 @@ export async function persistResearch(
   input: PersistResearchInput
 ) {
   try {
-    return await prisma.$transaction((tx) =>
-      persistResearchInTransaction(tx, input)
+    return await prisma.$transaction(
+      (tx) => persistResearchInTransaction(tx, input),
+      {
+        maxWait: 15_000,
+        timeout: 30_000,
+      }
     );
   } catch (error) {
     if (
@@ -545,117 +549,125 @@ export async function claimResearchSource(
   };
 }
 
+
 export async function completeResearchSource(
   userId: string,
   sourceId: string,
   claimToken: Date,
   observations: ResearchObservationCandidate[]
 ) {
-  return prisma.$transaction(async (tx) => {
-    const source = await tx.source.findFirst({
-      where: {
-        id: sourceId,
-        extractionStatus: "RUNNING",
-        startedAt: claimToken,
-        researchRun: {
-          message: {
-            conversation: { userId },
+  return prisma.$transaction(
+    async (tx) => {
+      const source = await tx.source.findFirst({
+        where: {
+          id: sourceId,
+          extractionStatus: "RUNNING",
+          startedAt: claimToken,
+          researchRun: {
+            message: {
+              conversation: { userId },
+            },
           },
         },
-      },
-      select: {
-        id: true,
-        snippet: true,
-      },
-    });
-
-    if (!source) {
-      throw new Error(
-        "Research source claim was lost or source ownership is invalid."
-      );
-    }
-
-    const content = source.snippet ?? "";
-
-    const validatedObservations = observations.map((candidate) => {
-      const parsed = researchObservationSchema.safeParse(candidate);
-
-      if (!parsed.success) {
-        throw new Error(
-          "Invalid research observation candidate."
-        );
-      }
-
-      const observation = parsed.data;
-
-      const evidence = validateObservationEvidence(
-        observation,
-        content
-      );
-
-      if (!evidence.valid) {
-        throw new Error(
-          evidence.reason ??
-          "Observation evidence validation failed."
-        );
-      }
-
-      return observation;
-    });
-
-    const completed = await tx.source.updateMany({
-      where: {
-        id: sourceId,
-        extractionStatus: "RUNNING",
-        startedAt: claimToken,
-      },
-      data: {
-        extractionStatus: "COMPLETED",
-        lastError: null,
-        completedAt: new Date(),
-      },
-    });
-
-    if (completed.count !== 1) {
-      throw new Error("Research source claim was lost.");
-    }
-
-    // Delete and recreate observations atomically.
-    await tx.researchObservation.deleteMany({
-      where: { sourceId },
-    });
-
-    for (const observation of validatedObservations) {
-      await tx.researchObservation.create({
-        data: {
-          entity: observation.entity,
-          category: observation.category,
-          attribute: observation.attribute,
-          value: observation.value,
-          numericValue:
-            observation.numericValue === null
-              ? null
-              : new Prisma.Decimal(observation.numericValue),
-          currency: observation.currency,
-          unit: observation.unit,
-          plan: observation.plan,
-          conditions: observation.conditions,
-          details:
-            observation.details === null
-              ? Prisma.JsonNull
-              : (observation.details as Prisma.InputJsonValue),
-          evidenceQuote: observation.evidenceQuote,
-          sourceId,
+        select: {
+          id: true,
+          snippet: true,
         },
       });
-    }
 
-    return {
-      sourceId,
-      observationCount: validatedObservations.length,
-    };
-  });
+      if (!source) {
+        throw new Error(
+          "Research source claim was lost or source ownership is invalid."
+        );
+      }
+
+      const content = source.snippet ?? "";
+
+      const validatedObservations = observations.map((candidate) => {
+        const parsed = researchObservationSchema.safeParse(candidate);
+
+        if (!parsed.success) {
+          throw new Error(
+            "Invalid research observation candidate."
+          );
+        }
+
+        const observation = parsed.data;
+
+        const evidence = validateObservationEvidence(
+          observation,
+          content
+        );
+
+        if (!evidence.valid) {
+          throw new Error(
+            evidence.reason ??
+              "Observation evidence validation failed."
+          );
+        }
+
+        return observation;
+      });
+
+      const completed = await tx.source.updateMany({
+        where: {
+          id: sourceId,
+          extractionStatus: "RUNNING",
+          startedAt: claimToken,
+        },
+        data: {
+          extractionStatus: "COMPLETED",
+          lastError: null,
+          completedAt: new Date(),
+        },
+      });
+
+      if (completed.count !== 1) {
+        throw new Error("Research source claim was lost.");
+      }
+
+      // Delete and recreate observations atomically.
+      await tx.researchObservation.deleteMany({
+        where: { sourceId },
+      });
+
+      if (validatedObservations.length > 0) {
+        await tx.researchObservation.createMany({
+          data: validatedObservations.map((observation) => ({
+            entity: observation.entity,
+            category: observation.category,
+            attribute: observation.attribute,
+            value: observation.value,
+            numericValue:
+              observation.numericValue === null
+                ? null
+                : new Prisma.Decimal(observation.numericValue),
+            currency: observation.currency,
+            unit: observation.unit,
+            plan: observation.plan,
+            conditions: observation.conditions,
+            details:
+              observation.details === null
+                ? Prisma.JsonNull
+                : (observation.details as Prisma.InputJsonValue),
+            evidenceQuote: observation.evidenceQuote,
+            sourceId,
+          })),
+        });
+      }
+
+      return {
+        sourceId,
+        observationCount: validatedObservations.length,
+      };
+    },
+    {
+      maxWait: 15_000,
+      timeout: 30_000,
+    }
+  );
 }
+
 
 export async function failResearchSource(
   sourceId: string,

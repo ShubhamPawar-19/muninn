@@ -558,3 +558,61 @@ test("does not assign conversation provenance to web references", () => {
   assert.equal(webReference.sourceMessageId, undefined);
   assert.equal(webReference.sourceQuote, undefined);
 });
+
+test("preserves official ownership verification on web references", () => {
+  const evidence = {
+    understanding: {
+      originalQuery: "HubSpot pricing",
+      searchTerms: ["HubSpot", "pricing"],
+      entities: ["HubSpot"],
+      intent: "FACT_LOOKUP",
+      temporalConstraint: null,
+      requiredSources: {
+        memories: false,
+        conversations: false,
+        web: true,
+      },
+    },
+    memories: [],
+    matchedMessages: [],
+    conversationContext: [],
+    historicalEntities: [],
+    historicalResearch: [],
+    historicalObservations: [],
+    webResults: [
+      {
+        title: "HubSpot Pricing",
+        url: "https://www.hubspot.com/pricing",
+        content: "Starter pricing",
+        score: 0.95,
+        publishedDate: null,
+        vendorName: "HubSpot",
+        sourceKind: "LIKELY_VENDOR_OWNED" as const,
+        officialOwnershipVerified: true,
+      },
+      {
+        title: "HubSpot Comparison",
+        url: "https://example.com/hubspot",
+        content: "Third-party pricing comparison",
+        score: 0.85,
+        publishedDate: null,
+        vendorName: "HubSpot",
+        sourceKind: "UNVERIFIED" as const,
+        officialOwnershipVerified: false,
+      },
+    ],
+    webSearchStatus: "SUCCESS",
+  } satisfies RetrievedEvidence;
+
+  const result = formatRetrievedEvidence(evidence);
+
+  assert.equal(
+    result.references[0].officialOwnershipVerified,
+    true
+  );
+
+  assert.equal(
+    result.references[1].officialOwnershipVerified,
+    false
+  );
+});

@@ -17,6 +17,11 @@ export const processResearch = inngest.createFunction(
   {
     id: "process-research",
     retries: 3,
+    concurrency: {
+      limit: 3,
+      scope: "env",
+      key: '"muninn-db"',
+    },
     triggers: {
       event: "muninn/research.process",
     },
@@ -32,6 +37,11 @@ export const recoverResearch = inngest.createFunction(
   {
     id: "recover-research",
     retries: 2,
+    concurrency: {
+      limit: 3,
+      scope: "env",
+      key: '"muninn-db"',
+    },
     triggers: {
       cron: "*/5 * * * *",
     },
@@ -104,6 +114,11 @@ export const processMemory = inngest.createFunction(
   {
     id: "process-memory",
     retries: 3,
+    concurrency: {
+      limit: 3,
+      scope: "env",
+      key: '"muninn-db"',
+    },
     triggers: {
       event: "muninn/memory.process",
     },

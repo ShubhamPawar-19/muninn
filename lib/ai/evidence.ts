@@ -143,6 +143,8 @@ export function formatRetrievedEvidence(
                 content: truncate(result.content),
                 vendorName,
                 sourceKind,
+                officialOwnershipVerified:
+                    result.officialOwnershipVerified === true,
             });
 
             webResults.push({

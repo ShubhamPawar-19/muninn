@@ -1,4 +1,3 @@
-
 import type { QueryUnderstanding } from "@/lib/memory/retrieval/query-understanding/types";
 
 const RELEASE_PATTERNS = [
@@ -25,6 +24,11 @@ const ENTITY_STOP_WORDS = new Set([
   "did", "does", "is", "are", "we", "i",
 ]);
 
+const NON_VENDOR_ENTITY_NAMES = new Set([
+  "starter", "professional", "enterprise", "free", "basic",
+  "standard", "premium", "plus", "pro", "growth", "team",
+]);
+
 const WEEKDAYS = new Set([
   "monday", "tuesday", "wednesday", "thursday",
   "friday", "saturday", "sunday",
@@ -44,9 +48,7 @@ function getSubject(understanding: QueryUnderstanding): string {
     return entities.join(" ");
   }
 
-  return understanding.searchTerms
-    .slice(0, 4)
-    .join(" ");
+  return understanding.searchTerms.slice(0, 4).join(" ");
 }
 
 export function planWebSearchQuery(
@@ -64,20 +66,34 @@ export function planWebSearchQuery(
   }
 
   if (PRICING_PATTERNS.some((pattern) => pattern.test(originalQuery))) {
-    return `${subject} current pricing official pricing page`;
+    const vendorEntity = understanding.entities.find((entity) => {
+      const normalized = entity.toLowerCase().trim();
+      const firstWord = normalized.split(/\s+/)[0];
+
+      return (
+        Boolean(normalized) &&
+        !ENTITY_STOP_WORDS.has(firstWord) &&
+        !WEEKDAYS.has(firstWord) &&
+        !NON_VENDOR_ENTITY_NAMES.has(normalized)
+      );
+    });
+
+    const pricingSubject = vendorEntity ?? subject;
+
+    return `${pricingSubject} current pricing plans monthly billing official pricing page`;
   }
 
   const asksForLatestVersion =
-  /\b(latest|newest|current)\b/i.test(originalQuery) &&
-  /\b(version|release|major)\b/i.test(originalQuery);
+    /\b(latest|newest|current)\b/i.test(originalQuery) &&
+    /\b(version|release|major)\b/i.test(originalQuery);
 
-if (asksForLatestVersion) {
-  return `${subject} latest major release official announcement`;
-}
+  if (asksForLatestVersion) {
+    return `${subject} latest major release official announcement`;
+  }
 
-if (RELEASE_PATTERNS.some((pattern) => pattern.test(originalQuery))) {
-  return `${subject} latest release official release notes`;
-}
+  if (RELEASE_PATTERNS.some((pattern) => pattern.test(originalQuery))) {
+    return `${subject} latest release official release notes`;
+  }
 
   return originalQuery;
 }

@@ -1,241 +1,494 @@
-import { isLikelyOfficialVendorResult } from "./product-discovery";
+import {
+  getOfficialVendorDomains,
+  hasCuratedOfficialDomainMatch,
+  isLikelyOfficialVendorResult,
+} from "./product-discovery";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-    discoverProducts,
-    researchDiscoveredProducts,
+  discoverProducts,
+  researchDiscoveredProducts,
+  researchVendors,
 } from "./product-discovery";
 import type { LLMProvider } from "@/lib/ai";
 import type { WebSearchProvider, WebSearchResult } from "./types";
 
 const results: WebSearchResult[] = [
-    {
-        title: "HubSpot CRM",
-        url: "https://www.hubspot.com/products/crm",
-        content: "HubSpot provides CRM software for sales teams.",
-        score: 0.9,
-        publishedDate: null,
-    },
-    {
-        title: "Salesforce CRM",
-        url: "https://www.salesforce.com/crm/",
-        content: "Salesforce provides sales CRM software.",
-        score: 0.9,
-        publishedDate: null,
-    },
-    {
-        title: "Pipedrive CRM",
-        url: "https://www.pipedrive.com/",
-        content: "Pipedrive is a sales CRM platform.",
-        score: 0.9,
-        publishedDate: null,
-    },
+  {
+    title: "HubSpot CRM",
+    url: "https://www.hubspot.com/products/crm",
+    content: "HubSpot provides CRM software for sales teams.",
+    score: 0.9,
+    publishedDate: null,
+  },
+  {
+    title: "Salesforce CRM",
+    url: "https://www.salesforce.com/crm/",
+    content: "Salesforce provides sales CRM software.",
+    score: 0.9,
+    publishedDate: null,
+  },
+  {
+    title: "Pipedrive CRM",
+    url: "https://www.pipedrive.com/",
+    content: "Pipedrive is a sales CRM platform.",
+    score: 0.9,
+    publishedDate: null,
+  },
 ];
 
 function createSearchProvider(): WebSearchProvider {
-    return {
-        async search(input) {
-            return {
-                query: input.query,
-                results,
-                responseTime: 0.2,
-            };
-        },
-    };
+  return {
+    async search(input) {
+      return {
+        query: input.query,
+        results,
+        responseTime: 0.2,
+      };
+    },
+  };
 }
 
 function createLlmProvider(content: string): LLMProvider {
-    return {
-        async chat() {
-            return {
-                content,
-                model: "test-model",
-                done: true,
-            };
-        },
-    };
+  return {
+    async chat() {
+      return {
+        content,
+        model: "test-model",
+        done: true,
+      };
+    },
+  };
 }
 
 test("discovers only vendors supported by search evidence", async () => {
-    const result = await discoverProducts({
-        query: "Shortlist CRM products",
-        searchProvider: createSearchProvider(),
-        llmProvider: createLlmProvider(JSON.stringify({
-            vendors: [
-                { name: "HubSpot", reason: "Sales CRM" },
-                { name: "Salesforce", reason: "Sales CRM" },
-                { name: "Pipedrive", reason: "Sales CRM" },
-                { name: "Invented CRM", reason: "Sales CRM" },
-            ],
-        })),
-    });
+  const result = await discoverProducts({
+    query: "Shortlist CRM products",
+    searchProvider: createSearchProvider(),
+    llmProvider: createLlmProvider(JSON.stringify({
+      vendors: [
+        { name: "HubSpot", reason: "Sales CRM" },
+        { name: "Salesforce", reason: "Sales CRM" },
+        { name: "Pipedrive", reason: "Sales CRM" },
+        { name: "Invented CRM", reason: "Sales CRM" },
+      ],
+    })),
+  });
 
-    assert.deepEqual(
-        result.vendors.map((vendor) => vendor.name),
-        ["HubSpot", "Salesforce", "Pipedrive"]
-    );
+  assert.deepEqual(
+    result.vendors.map((vendor) => vendor.name),
+    ["HubSpot", "Salesforce", "Pipedrive"]
+  );
 });
 
 test("deduplicates vendors and limits the shortlist to five", async () => {
-    const names = [
-        "HubSpot",
-        "HubSpot",
-        "Salesforce",
-        "Pipedrive",
-    ];
+  const names = ["HubSpot", "HubSpot", "Salesforce", "Pipedrive"];
 
-    const result = await discoverProducts({
-        query: "Shortlist CRM products",
-        searchProvider: createSearchProvider(),
-        llmProvider: createLlmProvider(JSON.stringify({
-            vendors: names.map((name) => ({
-                name,
-                reason: "CRM platform",
-            })),
-        })),
-    });
+  const result = await discoverProducts({
+    query: "Shortlist CRM products",
+    searchProvider: createSearchProvider(),
+    llmProvider: createLlmProvider(JSON.stringify({
+      vendors: names.map((name) => ({ name, reason: "CRM platform" })),
+    })),
+  });
 
-    assert.equal(result.vendors.length, 3);
+  assert.equal(result.vendors.length, 3);
 });
 
 test("returns a failed result when discovery search fails", async () => {
-    const result = await discoverProducts({
-        query: "Shortlist CRM products",
-        searchProvider: {
-            async search() {
-                throw new Error("Search unavailable");
-            },
-        },
-        llmProvider: createLlmProvider('{"vendors":[]}'),
-    });
+  const result = await discoverProducts({
+    query: "Shortlist CRM products",
+    searchProvider: {
+      async search() {
+        throw new Error("Search unavailable");
+      },
+    },
+    llmProvider: createLlmProvider('{"vendors":[]}'),
+  });
 
-    assert.equal(result.failed, true);
-    assert.equal(result.vendors.length, 0);
+  assert.equal(result.failed, true);
+  assert.equal(result.vendors.length, 0);
 });
 
-
 test("researches pricing and features for each discovered vendor", async () => {
-    const calls: string[] = [];
+  const calls: string[] = [];
 
-    const provider: WebSearchProvider = {
-        async search(input) {
-            calls.push(input.query);
+  const provider: WebSearchProvider = {
+    async search(input) {
+      calls.push(input.query);
+      return {
+        query: input.query,
+        responseTime: 0.2,
+        results: [
+          {
+            title: input.query,
+            url: `https://example.com/${calls.length}`,
+            content: "Search evidence for this vendor.",
+            score: 0.9,
+            publishedDate: null,
+          },
+        ],
+      };
+    },
+  };
 
-            return {
-                query: input.query,
-                responseTime: 0.2,
-                results: [
-                    {
-                        title: input.query,
-                        url: `https://example.com/${calls.length}`,
-                        content: "Search evidence for this vendor.",
-                        score: 0.9,
-                        publishedDate: null,
-                    },
-                ],
-            };
-        },
-    };
+  const vendors = [
+    { name: "HubSpot", reason: "CRM platform" },
+    { name: "Pipedrive", reason: "Sales CRM" },
+  ];
 
-    const vendors = [
-        { name: "HubSpot", reason: "CRM platform" },
-        { name: "Pipedrive", reason: "Sales CRM" },
-    ];
+  const result = await researchDiscoveredProducts(vendors, provider);
 
-    const result = await researchDiscoveredProducts(
-        vendors,
-        provider
-    );
-
-    assert.equal(calls.length, 4);
-    assert.equal(result.length, 2);
-    assert.equal(result[0].results.length, 2);
-    assert.equal(result[1].results.length, 2);
-
-    assert.ok(calls.some((query) => query.includes("HubSpot")));
-    assert.ok(calls.some((query) => query.includes("Pipedrive")));
+  // HubSpot: two domain-targeted searches, followed by two broad fallbacks.
+  // Pipedrive: two broad searches (no curated domain mapping yet).
+  assert.equal(calls.length, 6);
+  assert.equal(result.length, 2);
+  assert.equal(result[0].results.length, 2);
+  assert.equal(result[1].results.length, 2);
+  assert.ok(calls.some((query) => query.includes("HubSpot")));
+  assert.ok(calls.some((query) => query.includes("Pipedrive")));
 });
 
 test("preserves successful vendor searches when another search fails", async () => {
-    let calls = 0;
+  let calls = 0;
 
-    const provider: WebSearchProvider = {
-        async search(input) {
-            calls++;
+  const provider: WebSearchProvider = {
+    async search(input) {
+      calls++;
 
-            if (calls === 1) {
-                throw new Error("Pricing search failed");
-            }
+      if (calls === 1) {
+        throw new Error("Pricing search failed");
+      }
 
-            return {
-                query: input.query,
-                responseTime: 0.2,
-                results: [
-                    {
-                        title: "Pipedrive features",
-                        url: "https://www.pipedrive.com/features",
-                        content: "Pipedrive features.",
-                        score: 0.9,
-                        publishedDate: null,
-                    },
-                ],
-            };
-        },
-    };
+      return {
+        query: input.query,
+        responseTime: 0.2,
+        results: [
+          {
+            title: "Pipedrive features",
+            url: "https://www.pipedrive.com/features",
+            content: "Pipedrive features.",
+            score: 0.9,
+            publishedDate: null,
+          },
+        ],
+      };
+    },
+  };
 
-    const result = await researchDiscoveredProducts(
-        [{ name: "Pipedrive", reason: "Sales CRM" }],
-        provider
-    );
+  const result = await researchDiscoveredProducts(
+    [{ name: "Pipedrive", reason: "Sales CRM" }],
+    provider
+  );
 
-    assert.equal(result.length, 1);
-    assert.equal(result[0].results.length, 1);
-    assert.equal(result[0].failedQueries.length, 1);
+  assert.equal(result.length, 1);
+  assert.equal(result[0].results.length, 1);
+  assert.equal(result[0].failedQueries.length, 1);
 });
-test("recognizes a likely vendor-owned hostname", () => {
-    assert.equal(
-        isLikelyOfficialVendorResult(
-            { name: "HubSpot", reason: "CRM platform" },
-            {
-                title: "HubSpot Pricing",
-                url: "https://www.hubspot.com/pricing",
-                content: "HubSpot plans and pricing",
-                score: 0.95,
-                publishedDate: null,
-            }
-        ),
-        true
-    );
+
+test("uses pricing-specific queries for direct vendor research", async () => {
+  const calls: Array<{
+    query: string;
+    includeDomains?: string[];
+  }> = [];
+
+  const provider: WebSearchProvider = {
+    async search(input) {
+      calls.push(input);
+
+      return {
+        query: input.query,
+        results: [],
+        responseTime: 0.2,
+      };
+    },
+  };
+
+  await researchVendors({
+    vendors: [{ name: "HubSpot CRM", reason: "Named by user" }],
+    intent: "PRICING",
+    searchProvider: provider,
+  });
+
+  // Two targeted searches, followed by two broad fallback searches.
+  assert.equal(calls.length, 4);
+  assert.ok(calls[0].query.includes("official pricing page"));
+  assert.ok(calls[1].query.includes("monthly billing"));
+  assert.ok(calls[1].query.includes("per-seat pricing"));
+
+  assert.deepEqual(calls[0].includeDomains, ["hubspot.com"]);
+  assert.deepEqual(calls[1].includeDomains, ["hubspot.com"]);
+
+  assert.equal(calls[2].includeDomains, undefined);
+  assert.equal(calls[3].includeDomains, undefined);
+});
+
+test("deduplicates vendors before researching them", async () => {
+  const calls: string[] = [];
+
+  const provider: WebSearchProvider = {
+    async search(input) {
+      calls.push(input.query);
+      return {
+        query: input.query,
+        results: [],
+        responseTime: 0.1,
+      };
+    },
+  };
+
+  const result = await researchVendors({
+    vendors: [
+      { name: "HubSpot", reason: "First" },
+      { name: "HubSpot", reason: "Duplicate" },
+    ],
+    intent: "PRICING",
+    searchProvider: provider,
+  });
+
+  assert.equal(result.length, 1);
+  assert.equal(calls.length, 4);
+});
+
+test("classifies known official-domain results without marking them verified", async () => {
+  const provider: WebSearchProvider = {
+    async search(input) {
+      return {
+        query: input.query,
+        responseTime: 0.1,
+        results: [
+          {
+            title: "HubSpot Pricing",
+            url: "https://www.hubspot.com/pricing",
+            content: "Starter pricing",
+            score: 0.9,
+            publishedDate: null,
+          },
+        ],
+      };
+    },
+  };
+
+  const result = await researchVendors({
+    vendors: [{ name: "HubSpot", reason: "Named by user" }],
+    intent: "PRICING",
+    searchProvider: provider,
+  });
+
+  assert.equal(result[0].officialResults?.length, 1);
+  assert.equal(
+    result[0].officialResults?.[0].sourceKind,
+    "LIKELY_VENDOR_OWNED"
+  );
+});
+
+test("does not fall back when targeted search returns matching official results", async () => {
+  let calls = 0;
+
+  const provider: WebSearchProvider = {
+    async search(input) {
+      calls++;
+
+      return {
+        query: input.query,
+        responseTime: 0.1,
+        results: [
+          {
+            title: "HubSpot Pricing",
+            url: "https://www.hubspot.com/pricing",
+            content: "Starter plan pricing.",
+            score: 0.9,
+            publishedDate: null,
+          },
+        ],
+      };
+    },
+  };
+
+  const result = await researchVendors({
+    vendors: [{ name: "HubSpot CRM", reason: "Named by user" }],
+    intent: "PRICING",
+    searchProvider: provider,
+  });
+
+  assert.equal(calls, 2);
+  assert.equal(result[0].results.length, 1);
+  assert.equal(result[0].officialResults?.length, 1);
+});
+
+test("does not classify a lookalike domain as HubSpot-owned", () => {
+  assert.equal(
+    isLikelyOfficialVendorResult(
+      { name: "HubSpot", reason: "CRM platform" },
+      {
+        title: "HubSpot Pricing",
+        url: "https://hubspot.com.example.org/pricing",
+        content: "Starter pricing",
+        score: 0.9,
+        publishedDate: null,
+      }
+    ),
+    false
+  );
+
+  assert.equal(
+    isLikelyOfficialVendorResult(
+      { name: "HubSpot", reason: "CRM platform" },
+      {
+        title: "HubSpot Pricing",
+        url: "https://not-hubspot.com/pricing",
+        content: "Starter pricing",
+        score: 0.9,
+        publishedDate: null,
+      }
+    ),
+    false
+  );
 });
 
 test("does not classify third-party comparison pages as official", () => {
-    assert.equal(
-        isLikelyOfficialVendorResult(
-            { name: "HubSpot", reason: "CRM platform" },
-            {
-                title: "HubSpot pricing comparison",
-                url: "https://example.com/hubspot-pricing",
-                content: "Compare HubSpot plans",
-                score: 0.90,
-                publishedDate: null,
-            }
-        ),
-        false
-    );
+  assert.equal(
+    isLikelyOfficialVendorResult(
+      { name: "HubSpot", reason: "CRM platform" },
+      {
+        title: "HubSpot pricing comparison",
+        url: "https://example.com/hubspot-pricing",
+        content: "Compare HubSpot plans",
+        score: 0.9,
+        publishedDate: null,
+      }
+    ),
+    false
+  );
 });
 
 test("does not accept a vendor name appearing only in a URL path", () => {
+  assert.equal(
+    isLikelyOfficialVendorResult(
+      { name: "HubSpot", reason: "CRM platform" },
+      {
+        title: "CRM pricing comparison",
+        url: "https://example.com/hubspot",
+        content: "Compare CRM software",
+        score: 0.85,
+        publishedDate: null,
+      }
+    ),
+    false
+  );
+});
+
+test("returns only curated official domains for known vendors", () => {
+  assert.deepEqual(
+    getOfficialVendorDomains({
+      name: "HubSpot CRM",
+      reason: "CRM platform",
+    }),
+    ["hubspot.com"]
+  );
+
+  assert.deepEqual(
+    getOfficialVendorDomains({
+      name: "Unknown CRM",
+      reason: "CRM platform",
+    }),
+    []
+  );
+});
+
+test("verifies results matching a curated official vendor domain", () => {
+  assert.equal(
+    hasCuratedOfficialDomainMatch(
+      { name: "HubSpot", reason: "CRM platform" },
+      {
+        title: "HubSpot Pricing",
+        url: "https://www.hubspot.com/pricing",
+        content: "Starter pricing",
+        score: 0.9,
+        publishedDate: null,
+      }
+    ),
+    true
+  );
+});
+
+test("rejects lookalike domains for curated ownership verification", () => {
+  const vendor = {
+    name: "HubSpot",
+    reason: "CRM platform",
+  };
+
+  const lookalikes = [
+    "https://hubspot.com.example.org/pricing",
+    "https://not-hubspot.com/pricing",
+  ];
+
+  for (const url of lookalikes) {
     assert.equal(
-        isLikelyOfficialVendorResult(
-            { name: "HubSpot", reason: "CRM platform" },
-            {
-                title: "CRM pricing comparison",
-                url: "https://example.com/hubspot",
-                content: "Compare CRM software",
-                score: 0.85,
-                publishedDate: null,
-            }
-        ),
-        false
+      hasCuratedOfficialDomainMatch(vendor, {
+        title: "HubSpot Pricing",
+        url,
+        content: "Starter pricing",
+        score: 0.9,
+        publishedDate: null,
+      }),
+      false
     );
+  }
+});
+
+test("does not verify heuristic matches without a curated domain", () => {
+  assert.equal(
+    hasCuratedOfficialDomainMatch(
+      { name: "Pipedrive", reason: "CRM platform" },
+      {
+        title: "Pipedrive Pricing",
+        url: "https://www.pipedrive.com/pricing",
+        content: "Pricing details",
+        score: 0.9,
+        publishedDate: null,
+      }
+    ),
+    false
+  );
+});
+
+test("keeps third-party fallback results unverified", async () => {
+  const provider: WebSearchProvider = {
+    async search(input) {
+      return {
+        query: input.query,
+        responseTime: 0.1,
+        results: [
+          {
+            title: "HubSpot Pricing Comparison",
+            url: "https://example.com/hubspot-pricing",
+            content: "HubSpot pricing comparison",
+            score: 0.9,
+            publishedDate: null,
+          },
+        ],
+      };
+    },
+  };
+
+  const result = await researchVendors({
+    vendors: [{ name: "HubSpot", reason: "CRM platform" }],
+    intent: "PRICING",
+    searchProvider: provider,
+  });
+
+  assert.ok(result[0].results.length > 0);
+
+  assert.ok(
+    result[0].results.every(
+      (item) => item.officialOwnershipVerified === false
+    )
+  );
+
+  assert.ok(
+    result[0].results.every(
+      (item) => item.sourceKind === "UNVERIFIED"
+    )
+  );
 });

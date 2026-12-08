@@ -34,7 +34,9 @@ RULES:
    unless the source explicitly supports that capability.
 6. Do not extract duplicate observations.
 7. Return at most 20 observations.
-8. If the source contains no useful facts, return an empty array.
+8. If the source contains no useful facts, return an empty
+   observations array using the required JSON object structure:
+   {"observations":[]}
 9. numericValue must be a number only when the source explicitly
    provides a comparable numeric value. Otherwise use null.
 10. currency must be null unless explicitly stated.
@@ -42,7 +44,57 @@ RULES:
     per-seat pricing, discounts, and minimum commitments.
 12. Use details for additional structured information when useful.
 13. Use null for optional fields when the source does not specify them.
-14. Return valid JSON only, without markdown or explanations.
+14. Every observation must contain all schema fields:
+    entity, category, attribute, value, numericValue, currency,
+    unit, plan, conditions, details, and evidenceQuote.
+
+DETAILS FIELD:
+- details must always be a JSON object or null.
+- Never return a string, array, number, boolean, or other primitive
+  for details.
+- Put explanatory text inside an object property named "note".
+- Use additional object properties only for relevant structured
+  information supported by the source.
+- Example:
+  "details": {
+    "note": "Up to 65% off for new customers"
+  }
+- If there is no additional structured information, use null.
+
+RESPONSE FORMAT — STRICT:
+- Return valid JSON only. Do not include markdown or explanations.
+- The top-level JSON value MUST be an object, never an array.
+- The object MUST contain exactly one property: "observations".
+- The value of "observations" MUST be an array.
+- Never return a bare array, even when there are no observations.
+- Do not omit the "observations" property.
+- Do not wrap the JSON in markdown code fences.
+
+Example with observations:
+{
+  "observations": [
+    {
+      "entity": "Example CRM",
+      "category": "PRICE",
+      "attribute": "Plan price",
+      "value": "$20 per seat per month",
+      "numericValue": 20,
+      "currency": "USD",
+      "unit": "seat/month",
+      "plan": "Starter",
+      "conditions": null,
+      "details": {
+        "note": "Available for new customers"
+      },
+      "evidenceQuote": "Exact text copied from the source"
+    }
+  ]
+}
+
+Example with no useful facts:
+{
+  "observations": []
+}
 
 ENTITY ATTRIBUTION:
 - Extract facts about the vendor or product only when the source
@@ -78,6 +130,47 @@ export interface ObservationExtractionResult {
   observations: ResearchObservationCandidate[];
   rejectedCount: number;
   model: string;
+}
+
+function normalizeExtractionOutput(parsedJson: unknown): unknown {
+  if (
+    typeof parsedJson !== "object" ||
+    parsedJson === null ||
+    Array.isArray(parsedJson)
+  ) {
+    return parsedJson;
+  }
+
+  const output = parsedJson as {
+    observations?: unknown;
+  };
+
+  if (!Array.isArray(output.observations)) {
+    return parsedJson;
+  }
+
+  return {
+    ...parsedJson,
+    observations: output.observations.map((observation: unknown) => {
+      if (
+        typeof observation !== "object" ||
+        observation === null ||
+        Array.isArray(observation)
+      ) {
+        return observation;
+      }
+
+      const candidate = observation as Record<string, unknown>;
+
+      return {
+        ...candidate,
+        details:
+          typeof candidate.details === "string"
+            ? { note: candidate.details }
+            : candidate.details,
+      };
+    }),
+  };
 }
 
 export async function extractResearchObservations(
@@ -140,8 +233,10 @@ ${source.content}
     );
   }
 
+  const normalizedJson = normalizeExtractionOutput(parsedJson);
+
   const parsed =
-    researchObservationExtractionSchema.safeParse(parsedJson);
+    researchObservationExtractionSchema.safeParse(normalizedJson);
 
   if (!parsed.success) {
     console.error(

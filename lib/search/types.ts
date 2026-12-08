@@ -1,3 +1,4 @@
+
 export type ResearchSourceKind =
   | "DISCOVERY"
   | "LIKELY_VENDOR_OWNED"
@@ -6,6 +7,7 @@ export type ResearchSourceKind =
 export interface WebSearchInput {
   query: string;
   maxResults?: number;
+  includeDomains?: string[];
 }
 
 export interface WebSearchResult {
@@ -17,6 +19,9 @@ export interface WebSearchResult {
 
   vendorName?: string | null;
   sourceKind?: ResearchSourceKind;
+
+  // True only when the result matches a manually curated vendor domain.
+  officialOwnershipVerified?: boolean;
 }
 
 export interface WebSearchResponse {

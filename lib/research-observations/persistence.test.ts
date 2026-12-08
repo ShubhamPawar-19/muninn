@@ -677,256 +677,258 @@ describe("research recovery lifecycle", () => {
     }
   });
 
-it("handles concurrent research finalization without losing the latest source state", async () => {
-  const context = await createTestContext();
+  it("handles concurrent research finalization without losing the latest source state", async () => {
+    const context = await createTestContext();
 
-  try {
-    const prepared = await getOrCreateResearchRun(
-      createPrepareInput(context)
-    );
+    try {
+      const prepared = await getOrCreateResearchRun(
+        createPrepareInput(context)
+      );
 
-    const sourceId = prepared.sources[0].id;
+      const sourceId = prepared.sources[0].id;
 
-    const claim = await claimResearchSource(sourceId);
-    assert.ok(claim);
+      const claim = await claimResearchSource(sourceId);
+      assert.ok(claim);
 
-    // Complete the source and finalize concurrently.
-    const [completion] = await Promise.all([
-      completeResearchSource(
-        context.user.id,
-        sourceId,
-        claim.claimToken,
-        [validObservation]
-      ),
-      finalizeResearchRun(
+      // Complete the source and finalize concurrently.
+      const [completion] = await Promise.all([
+        completeResearchSource(
+          context.user.id,
+          sourceId,
+          claim.claimToken,
+          [validObservation]
+        ),
+        finalizeResearchRun(
+          prepared.researchRun.id,
+          "SUCCESS"
+        ),
+      ]);
+
+      assert.equal(completion.observationCount, 1);
+
+      // Re-finalize using the actual persisted state.
+      const finalResult = await finalizeResearchRun(
         prepared.researchRun.id,
         "SUCCESS"
-      ),
-    ]);
+      );
 
-    assert.equal(completion.observationCount, 1);
+      const storedSource = await prisma.source.findUniqueOrThrow({
+        where: { id: sourceId },
+      });
 
-    // Re-finalize using the actual persisted state.
-    const finalResult = await finalizeResearchRun(
-      prepared.researchRun.id,
-      "SUCCESS"
-    );
+      assert.equal(storedSource.extractionStatus, "COMPLETED");
+      assert.equal(finalResult.status, "COMPLETED");
+      assert.ok(finalResult.completedAt);
+    } finally {
+      await prisma.user.delete({
+        where: { id: context.user.id },
+      });
+    }
+  });
+  it("marks exhausted sources as FAILED without touching active or retryable sources", async () => {
+    const context = await createTestContext();
 
-    const storedSource = await prisma.source.findUniqueOrThrow({
-      where: { id: sourceId },
-    });
+    try {
+      const input = createPrepareInput(context);
 
-    assert.equal(storedSource.extractionStatus, "COMPLETED");
-    assert.equal(finalResult.status, "COMPLETED");
-    assert.ok(finalResult.completedAt);
-  } finally {
-    await prisma.user.delete({
-      where: { id: context.user.id },
-    });
-  }
-});
-it("marks exhausted sources as FAILED without touching active or retryable sources", async () => {
-  const context = await createTestContext();
+      input.sources.push(
+        {
+          citationId: "W2",
+          title: "Stale Running Source",
+          url: "https://example.com/stale",
+          content: sourceContent,
+          publishedDate: null,
+        },
+        {
+          citationId: "W3",
+          title: "Fresh Running Source",
+          url: "https://example.com/fresh",
+          content: sourceContent,
+          publishedDate: null,
+        },
+        {
+          citationId: "W4",
+          title: "Retryable Source",
+          url: "https://example.com/retryable",
+          content: sourceContent,
+          publishedDate: null,
+        }
+      );
 
-  try {
-    const input = createPrepareInput(context);
+      const prepared = await getOrCreateResearchRun(input);
 
-    input.sources.push(
-      {
-        citationId: "W2",
-        title: "Stale Running Source",
-        url: "https://example.com/stale",
-        content: sourceContent,
-        publishedDate: null,
-      },
-      {
-        citationId: "W3",
-        title: "Fresh Running Source",
-        url: "https://example.com/fresh",
-        content: sourceContent,
-        publishedDate: null,
-      },
-      {
-        citationId: "W4",
-        title: "Retryable Source",
-        url: "https://example.com/retryable",
-        content: sourceContent,
-        publishedDate: null,
-      }
-    );
+      const [pending, stale, fresh, retryable] = prepared.sources;
 
-    const prepared = await getOrCreateResearchRun(input);
+      const now = new Date();
 
-    const [pending, stale, fresh, retryable] = prepared.sources;
+      // Exhausted PENDING source.
+      await prisma.source.update({
+        where: { id: pending.id },
+        data: {
+          attemptCount: MAX_RESEARCH_EXTRACTION_ATTEMPTS,
+          extractionStatus: "PENDING",
+        },
+      });
 
-    const now = new Date();
+      // Exhausted stale RUNNING source.
+      await prisma.source.update({
+        where: { id: stale.id },
+        data: {
+          attemptCount: MAX_RESEARCH_EXTRACTION_ATTEMPTS,
+          extractionStatus: "RUNNING",
+          updatedAt: new Date(now.getTime() - 60_000),
+        },
+      });
 
-    // Exhausted PENDING source.
-    await prisma.source.update({
-      where: { id: pending.id },
-      data: {
-        attemptCount: MAX_RESEARCH_EXTRACTION_ATTEMPTS,
-        extractionStatus: "PENDING",
-      },
-    });
+      // Exhausted but still actively RUNNING source.
+      await prisma.source.update({
+        where: { id: fresh.id },
+        data: {
+          attemptCount: MAX_RESEARCH_EXTRACTION_ATTEMPTS,
+          extractionStatus: "RUNNING",
+          updatedAt: now,
+        },
+      });
 
-    // Exhausted stale RUNNING source.
-    await prisma.source.update({
-      where: { id: stale.id },
-      data: {
-        attemptCount: MAX_RESEARCH_EXTRACTION_ATTEMPTS,
-        extractionStatus: "RUNNING",
-        updatedAt: new Date(now.getTime() - 60_000),
-      },
-    });
+      // A source that still has attempts remaining.
+      await prisma.source.update({
+        where: { id: retryable.id },
+        data: {
+          attemptCount: MAX_RESEARCH_EXTRACTION_ATTEMPTS - 1,
+          extractionStatus: "PENDING",
+        },
+      });
 
-    // Exhausted but still actively RUNNING source.
-    await prisma.source.update({
-      where: { id: fresh.id },
-      data: {
-        attemptCount: MAX_RESEARCH_EXTRACTION_ATTEMPTS,
-        extractionStatus: "RUNNING",
-        updatedAt: now,
-      },
-    });
+      const exhaustedRuns = await failExhaustedResearchSources(
+        5_000
+      );
 
-    // A source that still has attempts remaining.
-    await prisma.source.update({
-      where: { id: retryable.id },
-      data: {
-        attemptCount: MAX_RESEARCH_EXTRACTION_ATTEMPTS - 1,
-        extractionStatus: "PENDING",
-      },
-    });
+      assert.equal(exhaustedRuns.length, 1);
+      assert.equal(
+        exhaustedRuns[0].researchRunId,
+        prepared.researchRun.id
+      );
+      assert.equal(exhaustedRuns[0].webStatus, "SUCCESS");
 
-    const exhaustedRuns = await failExhaustedResearchSources(
-      5_000
-    );
+      const storedSources = await prisma.source.findMany({
+        where: {
+          researchRunId: prepared.researchRun.id,
+        },
+      });
 
-    assert.equal(exhaustedRuns.length, 1);
-    assert.equal(
-      exhaustedRuns[0].researchRunId,
-      prepared.researchRun.id
-    );
-    assert.equal(exhaustedRuns[0].webStatus, "SUCCESS");
+      const sourceById = new Map(
+        storedSources.map((source) => [source.id, source])
+      );
 
-    const storedSources = await prisma.source.findMany({
-      where: {
-        researchRunId: prepared.researchRun.id,
-      },
-    });
+      assert.equal(
+        sourceById.get(pending.id)?.extractionStatus,
+        "FAILED"
+      );
 
-    const sourceById = new Map(
-      storedSources.map((source) => [source.id, source])
-    );
+      assert.equal(
+        sourceById.get(stale.id)?.extractionStatus,
+        "FAILED"
+      );
 
-    assert.equal(
-      sourceById.get(pending.id)?.extractionStatus,
-      "FAILED"
-    );
+      assert.match(
+        sourceById.get(pending.id)?.lastError ?? "",
+        /Maximum research extraction attempts reached/
+      );
 
-    assert.equal(
-      sourceById.get(stale.id)?.extractionStatus,
-      "FAILED"
-    );
+      assert.equal(
+        sourceById.get(fresh.id)?.extractionStatus,
+        "RUNNING"
+      );
 
-    assert.match(
-      sourceById.get(pending.id)?.lastError ?? "",
-      /Maximum research extraction attempts reached/
-    );
+      assert.equal(
+        sourceById.get(retryable.id)?.extractionStatus,
+        "PENDING"
+      );
+    } finally {
+      await prisma.user.delete({
+        where: { id: context.user.id },
+      });
+    }
+  });
 
-    assert.equal(
-      sourceById.get(fresh.id)?.extractionStatus,
-      "RUNNING"
-    );
+  it("discovers recoverable runs, reconstructs their input, and prevents duplicate reservations", async () => {
+    const context = await createTestContext();
 
-    assert.equal(
-      sourceById.get(retryable.id)?.extractionStatus,
-      "PENDING"
-    );
-  } finally {
-    await prisma.user.delete({
-      where: { id: context.user.id },
-    });
-  }
-});
+    try {
+      const prepared = await getOrCreateResearchRun(
+        createPrepareInput(context)
+      );
 
-it("discovers recoverable runs, reconstructs their input, and prevents duplicate reservations", async () => {
-  const context = await createTestContext();
+      const firstRecovery = await findRecoverableResearchRuns({
+        cooldownMs: 60_000,
+        staleAfterMs: 60_000,
+      });
 
-  try {
-    const prepared = await getOrCreateResearchRun(
-      createPrepareInput(context)
-    );
-
-    const firstRecovery = await findRecoverableResearchRuns({
-      cooldownMs: 60_000,
-      staleAfterMs: 60_000,
-    });
-
-    const recovered = firstRecovery.find(
-      (run) => run.researchRunId === prepared.researchRun.id
-    );
-
-    assert.ok(recovered);
-
-    assert.equal(recovered.input.userId, context.user.id);
-    assert.equal(
-      recovered.input.messageId,
-      context.message.id
-    );
-    assert.equal(
-      recovered.input.query,
-      "Research CRM pricing"
-    );
-    assert.equal(recovered.input.status, "SUCCESS");
-
-    assert.equal(
-      recovered.input.startedAt,
-      new Date("2026-12-03T10:00:00.000Z").toISOString()
-    );
-
-    assert.equal(recovered.input.sources.length, 1);
-
-    assert.deepEqual(recovered.input.sources[0], {
-      citationId: "W1",
-      title: "Example CRM Pricing",
-      url: "https://example.com/pricing",
-      content: sourceContent,
-      publishedDate: null,
-    });
-
-    assert.ok(
-      !Number.isNaN(
-        new Date(recovered.input.completedAt).getTime()
-      )
-    );
-
-    // The first call reserved the run. A second call inside
-    // the cooldown window must not dispatch it again.
-    const secondRecovery = await findRecoverableResearchRuns({
-      cooldownMs: 60_000,
-      staleAfterMs: 60_000,
-    });
-
-    assert.equal(
-      secondRecovery.some(
+      const recovered = firstRecovery.find(
         (run) => run.researchRunId === prepared.researchRun.id
-      ),
-      false
-    );
+      );
 
-    const storedRun = await prisma.researchRun.findUniqueOrThrow({
-      where: { id: prepared.researchRun.id },
-    });
+      assert.ok(recovered);
 
-    assert.ok(storedRun.recoveryScheduledAt);
-  } finally {
-    await prisma.user.delete({
-      where: { id: context.user.id },
-    });
-  }
-});
+      assert.equal(recovered.input.userId, context.user.id);
+      assert.equal(
+        recovered.input.messageId,
+        context.message.id
+      );
+      assert.equal(
+        recovered.input.query,
+        "Research CRM pricing"
+      );
+      assert.equal(recovered.input.status, "SUCCESS");
+
+      assert.equal(
+        recovered.input.startedAt,
+        new Date("2026-12-03T10:00:00.000Z").toISOString()
+      );
+
+      assert.equal(recovered.input.sources.length, 1);
+
+      assert.deepEqual(recovered.input.sources[0], {
+        citationId: "W1",
+        title: "Example CRM Pricing",
+        url: "https://example.com/pricing",
+        content: sourceContent,
+        publishedDate: null,
+        vendorName: null,
+        sourceKind: "UNVERIFIED",
+      });
+
+      assert.ok(
+        !Number.isNaN(
+          new Date(recovered.input.completedAt).getTime()
+        )
+      );
+
+      // The first call reserved the run. A second call inside
+      // the cooldown window must not dispatch it again.
+      const secondRecovery = await findRecoverableResearchRuns({
+        cooldownMs: 60_000,
+        staleAfterMs: 60_000,
+      });
+
+      assert.equal(
+        secondRecovery.some(
+          (run) => run.researchRunId === prepared.researchRun.id
+        ),
+        false
+      );
+
+      const storedRun = await prisma.researchRun.findUniqueOrThrow({
+        where: { id: prepared.researchRun.id },
+      });
+
+      assert.ok(storedRun.recoveryScheduledAt);
+    } finally {
+      await prisma.user.delete({
+        where: { id: context.user.id },
+      });
+    }
+  });
 });
 
 it("allows only one worker to claim a pending source concurrently", async () => {

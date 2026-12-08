@@ -15,7 +15,11 @@ import type {
 import {
     discoverProducts,
     researchDiscoveredProducts,
+    researchVendors,
     isProductDiscoveryQuery,
+} from "@/lib/search/product-discovery";
+import type {
+    VendorResearchIntent,
 } from "@/lib/search/product-discovery";
 import { rankWebResults } from "@/lib/search/ranking";
 
@@ -159,6 +163,65 @@ function hasStrongHistoricalMatch(
     });
 }
 
+const NON_VENDOR_ENTITY_NAMES = new Set([
+    "starter", "professional", "enterprise", "free", "basic",
+    "standard", "premium", "plus", "pro", "growth", "team", "i",
+]);
+
+function getDirectVendorResearchIntent(
+    query: string
+): VendorResearchIntent | null {
+    if (/\b(pricing|price|cost|plans?)\b/i.test(query)) {
+        return "PRICING";
+    }
+
+    if (/\b(features?|capabilities|limits?)\b/i.test(query)) {
+        return "FEATURES";
+    }
+
+    return null;
+}
+
+/**
+ * Resolve a direct vendor only when a non-generic entity from the query
+ * is also present in the initial search evidence. This is candidate
+ * resolution, not proof of vendor ownership.
+ */
+function resolveDirectVendor(
+    entities: string[],
+    results: WebSearchResult[]
+): { name: string; reason: string } | null {
+    const evidence = results
+        .map((result) => `${result.title} ${result.content} ${result.url}`)
+        .join(" ")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, " ");
+
+    for (const entity of entities) {
+        const normalized = entity
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, " ")
+            .trim();
+
+        if (!normalized || NON_VENDOR_ENTITY_NAMES.has(normalized)) {
+            continue;
+        }
+
+        if (NON_VENDOR_ENTITY_NAMES.has(normalized.split(" ")[0])) {
+            continue;
+        }
+
+        if (evidence.includes(normalized)) {
+            return {
+                name: entity,
+                reason: "Named in the user query and supported by initial search evidence.",
+            };
+        }
+    }
+
+    return null;
+}
+
 export async function retrieveContext(
     input: RetrieveContextInput,
     dependencies: {
@@ -170,6 +233,7 @@ export async function retrieveContext(
         historicalCandidateSelector?: typeof selectRelevantHistoricalCandidates;
         productDiscoverer?: typeof discoverProducts;
         productResearcher?: typeof researchDiscoveredProducts;
+        vendorResearcher?: typeof researchVendors;
     } = {}
 ): Promise<RetrieveContextResult> {
 
@@ -186,11 +250,13 @@ export async function retrieveContext(
     const productResearcher =
         dependencies.productResearcher ?? researchDiscoveredProducts;
 
+    const vendorResearcher =
+        dependencies.vendorResearcher ?? researchVendors;
+
     const understanding = understandQuery(input.query, {
         referenceDate: input.referenceDate,
         timeZone: input.timeZone,
     });
-
     const plannedWebQuery = planWebSearchQuery(understanding);
 
     const shouldRunProductDiscovery =
@@ -302,10 +368,19 @@ export async function retrieveContext(
                         };
                     }
 
-                    const vendorResearch = await productResearcher(
-                        discovery.vendors,
-                        searchProvider
-                    );
+                    const discoveryResearchIntent =
+                        getDirectVendorResearchIntent(input.query) ?? "GENERAL";
+
+                    const vendorResearch = dependencies.productResearcher
+                        ? await productResearcher(
+                            discovery.vendors,
+                            searchProvider
+                        )
+                        : await vendorResearcher({
+                            vendors: discovery.vendors,
+                            intent: discoveryResearchIntent,
+                            searchProvider,
+                        });
 
                     const uniqueResults = new Map<
                         string,
@@ -325,6 +400,7 @@ export async function retrieveContext(
                     let failedSearchCount = 0;
                     let vendorsWithoutResults = 0;
 
+                    
                     for (const research of vendorResearch) {
                         failedSearchCount += research.failedQueries.length;
 
@@ -411,6 +487,87 @@ export async function retrieveContext(
                             ? error.message
                             : "Unknown web search error",
                 };
+            }
+
+            // Direct vendor research reuses the shared vendor research pipeline.
+            const vendorResearchIntent = getDirectVendorResearchIntent(
+                input.query
+            );
+
+            if (vendorResearchIntent) {
+                const vendor = resolveDirectVendor(
+                    understanding.entities,
+                    firstResult.results
+                );
+
+                if (vendor) {
+                    try {
+                        const vendorResearch = await vendorResearcher({
+                            vendors: [vendor],
+                            intent: vendorResearchIntent,
+                            searchProvider,
+                        });
+
+                        const uniqueResults = new Map<string, WebSearchResult>();
+
+                        for (const result of firstResult.results) {
+                            uniqueResults.set(result.url, result);
+                        }
+
+                        let failedSearchCount = 0;
+                        let vendorResultCount = 0;
+                        let additionalResponseTime = 0;
+                        let hasAdditionalResponseTime = false;
+
+                        for (const research of vendorResearch) {
+                            failedSearchCount += research.failedQueries.length;
+                            vendorResultCount += research.results.length;
+
+                            if (research.responseTime !== null) {
+                                additionalResponseTime += research.responseTime;
+                                hasAdditionalResponseTime = true;
+                            }
+
+                            for (const result of research.results) {
+                                if (!uniqueResults.has(result.url)) {
+                                    uniqueResults.set(result.url, result);
+                                }
+                            }
+                        }
+
+                        const isPartial =
+                            failedSearchCount > 0 || vendorResultCount === 0;
+
+                        return {
+                            result: {
+                                query: `${firstResult.query} | ${vendor.name} ${vendorResearchIntent.toLowerCase()} research`,
+                                results: [...uniqueResults.values()],
+                                responseTime:
+                                    firstResult.responseTime !== null &&
+                                    hasAdditionalResponseTime
+                                        ? firstResult.responseTime + additionalResponseTime
+                                        : firstResult.responseTime ??
+                                          (hasAdditionalResponseTime
+                                              ? additionalResponseTime
+                                              : null),
+                            },
+                            status: isPartial ? "PARTIAL" as const : "SUCCESS" as const,
+                            error: isPartial
+                                ? `${failedSearchCount} vendor research searches failed or returned no results.`
+                                : null,
+                        };
+                    } catch (error) {
+                        console.error("Muninn direct vendor research failed:", error);
+
+                        return {
+                            result: firstResult,
+                            status: "PARTIAL" as const,
+                            error: error instanceof Error
+                                ? error.message
+                                : "Direct vendor research failed.",
+                        };
+                    }
+                }
             }
 
             const asksForLatestVersion =
