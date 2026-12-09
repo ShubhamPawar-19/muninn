@@ -37,7 +37,7 @@ test("adds pricing context to pricing questions", () => {
 
     assert.equal(
         query,
-        "Neon current pricing official pricing page"
+        "Neon current pricing plans monthly billing official pricing page"
     );
 });
 

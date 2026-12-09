@@ -1,17 +1,23 @@
-import {
-  getOfficialVendorDomains,
-  hasCuratedOfficialDomainMatch,
-  isLikelyOfficialVendorResult,
-} from "./product-discovery";
+
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
   discoverProducts,
   researchDiscoveredProducts,
   researchVendors,
+  getOfficialVendorDomains,
+  hasCuratedOfficialDomainMatch,
+  isLikelyOfficialVendorResult,
+  isProductDiscoveryQuery,
+} from "./product-discovery";
+import type {
+  DiscoveredVendor,
 } from "./product-discovery";
 import type { LLMProvider } from "@/lib/ai";
-import type { WebSearchProvider, WebSearchResult } from "./types";
+import type {
+  WebSearchProvider,
+  WebSearchResult,
+} from "./types";
 
 const results: WebSearchResult[] = [
   {
@@ -76,7 +82,7 @@ test("discovers only vendors supported by search evidence", async () => {
   });
 
   assert.deepEqual(
-    result.vendors.map((vendor) => vendor.name),
+    result.vendors.map((vendor: DiscoveredVendor) => vendor.name),
     ["HubSpot", "Salesforce", "Pipedrive"]
   );
 });
@@ -116,6 +122,7 @@ test("researches pricing and features for each discovered vendor", async () => {
   const provider: WebSearchProvider = {
     async search(input) {
       calls.push(input.query);
+
       return {
         query: input.query,
         responseTime: 0.2,
@@ -139,12 +146,13 @@ test("researches pricing and features for each discovered vendor", async () => {
 
   const result = await researchDiscoveredProducts(vendors, provider);
 
-  // HubSpot: two domain-targeted searches, followed by two broad fallbacks.
-  // Pipedrive: two broad searches (no curated domain mapping yet).
+  // HubSpot: two targeted searches, followed by two broad fallbacks.
+  // Pipedrive: two broad searches because it has no curated domain mapping.
   assert.equal(calls.length, 6);
   assert.equal(result.length, 2);
   assert.equal(result[0].results.length, 2);
   assert.equal(result[1].results.length, 2);
+
   assert.ok(calls.some((query) => query.includes("HubSpot")));
   assert.ok(calls.some((query) => query.includes("Pipedrive")));
 });
@@ -210,17 +218,15 @@ test("uses pricing-specific queries for direct vendor research", async () => {
     searchProvider: provider,
   });
 
-  // Two targeted searches, followed by two broad fallback searches.
-  assert.equal(calls.length, 4);
-  assert.ok(calls[0].query.includes("official pricing page"));
-  assert.ok(calls[1].query.includes("monthly billing"));
-  assert.ok(calls[1].query.includes("per-seat pricing"));
+  // One targeted search followed by one broad fallback.
+  assert.equal(calls.length, 2);
+
+  assert.ok(calls[0].query.includes("official pricing"));
+  assert.ok(calls[0].query.includes("monthly billing"));
+  assert.ok(calls[0].query.includes("per-seat"));
 
   assert.deepEqual(calls[0].includeDomains, ["hubspot.com"]);
-  assert.deepEqual(calls[1].includeDomains, ["hubspot.com"]);
-
-  assert.equal(calls[2].includeDomains, undefined);
-  assert.equal(calls[3].includeDomains, undefined);
+  assert.equal(calls[1].includeDomains, undefined);
 });
 
 test("deduplicates vendors before researching them", async () => {
@@ -229,6 +235,7 @@ test("deduplicates vendors before researching them", async () => {
   const provider: WebSearchProvider = {
     async search(input) {
       calls.push(input.query);
+
       return {
         query: input.query,
         results: [],
@@ -247,7 +254,9 @@ test("deduplicates vendors before researching them", async () => {
   });
 
   assert.equal(result.length, 1);
-  assert.equal(calls.length, 4);
+
+  // One targeted search and one fallback for the unique vendor.
+  assert.equal(calls.length, 2);
 });
 
 test("classifies known official-domain results without marking them verified", async () => {
@@ -276,9 +285,15 @@ test("classifies known official-domain results without marking them verified", a
   });
 
   assert.equal(result[0].officialResults?.length, 1);
+
   assert.equal(
     result[0].officialResults?.[0].sourceKind,
     "LIKELY_VENDOR_OWNED"
+  );
+
+  assert.equal(
+    result[0].officialResults?.[0].officialOwnershipVerified,
+    true
   );
 });
 
@@ -311,7 +326,7 @@ test("does not fall back when targeted search returns matching official results"
     searchProvider: provider,
   });
 
-  assert.equal(calls, 2);
+  assert.equal(calls, 1);
   assert.equal(result[0].results.length, 1);
   assert.equal(result[0].officialResults?.length, 1);
 });
@@ -490,5 +505,99 @@ test("keeps third-party fallback results unverified", async () => {
     result[0].results.every(
       (item) => item.sourceKind === "UNVERIFIED"
     )
+  );
+});
+
+test("researches all four requested dimensions independently", async () => {
+  const calls: string[] = [];
+
+  const provider: WebSearchProvider = {
+    async search(input) {
+      calls.push(input.query);
+
+      return {
+        query: input.query,
+        responseTime: 0.1,
+        results: [
+          {
+            title: input.query,
+            url: `https://example.com/${calls.length}`,
+            content: "Research evidence.",
+            score: 0.9,
+            publishedDate: null,
+          },
+        ],
+      };
+    },
+  };
+
+  const dimensions = [
+    "PRICING",
+    "FEATURES",
+    "USER_LIMITS",
+    "RESTRICTIONS",
+  ] as const;
+
+  const result = await researchVendors({
+    vendors: [
+      { name: "Pipedrive", reason: "Sales CRM" },
+    ],
+    intent: "GENERAL",
+    dimensions: [...dimensions],
+    searchProvider: provider,
+  });
+
+  assert.equal(calls.length, 4);
+  assert.equal(result.length, 1);
+
+  const research = result[0].researchByDimension;
+
+  assert.equal(research?.PRICING?.length, 1);
+  assert.equal(research?.FEATURES?.length, 1);
+  assert.equal(research?.USER_LIMITS?.length, 1);
+  assert.equal(research?.RESTRICTIONS?.length, 1);
+
+  assert.ok(calls.some((query) => query.includes("pricing")));
+  assert.ok(calls.some((query) => query.includes("features")));
+  assert.ok(calls.some((query) => query.includes("user")));
+  assert.ok(calls.some((query) => query.includes("restrictions")));
+});
+
+test("recognizes research and comparison requests for a numbered product shortlist", () => {
+  assert.equal(
+    isProductDiscoveryQuery(
+      "Research and compare three suitable CRM products"
+    ),
+    true
+  );
+
+  assert.equal(
+    isProductDiscoveryQuery(
+      "Compare 5 project management tools for a small team"
+    ),
+    true
+  );
+
+  assert.equal(
+    isProductDiscoveryQuery(
+      "Evaluate 3 email marketing platforms"
+    ),
+    true
+  );
+});
+
+test("does not trigger product discovery for general comparisons", () => {
+  assert.equal(
+    isProductDiscoveryQuery(
+      "Compare the historical and current pricing of HubSpot"
+    ),
+    false
+  );
+
+  assert.equal(
+    isProductDiscoveryQuery(
+      "What changed in PostgreSQL hosting prices?"
+    ),
+    false
   );
 });

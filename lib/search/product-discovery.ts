@@ -1,12 +1,47 @@
-
 import { memoryLlm } from "@/lib/ai";
 import type { LLMProvider } from "@/lib/ai";
 import { z } from "zod";
 import type {
+    ResearchDimension,
     ResearchSourceKind,
     WebSearchProvider,
     WebSearchResult,
 } from "./types";
+
+export type VendorResearchDimension = ResearchDimension;
+
+export interface ProductDiscoveryResult {
+    vendors: DiscoveredVendor[];
+    results: WebSearchResult[];
+    responseTime: number | null;
+    failed: boolean;
+}
+
+export type VendorResearchIntent = "PRICING" | "FEATURES" | "GENERAL";
+
+export interface DiscoveredVendor {
+    name: string;
+    reason: string;
+}
+
+export interface VendorResearchResult {
+    vendor: DiscoveredVendor;
+    results: WebSearchResult[];
+    officialResults?: WebSearchResult[];
+    unverifiedResults?: WebSearchResult[];
+    failedQueries: string[];
+    responseTime: number | null;
+    researchByDimension?: Partial<
+        Record<VendorResearchDimension, WebSearchResult[]>
+    >;
+}
+
+interface ResearchVendorsInput {
+    vendors: DiscoveredVendor[];
+    intent: VendorResearchIntent;
+    dimensions?: VendorResearchDimension[];
+    searchProvider: WebSearchProvider;
+}
 
 const discoverySchema = z.object({
     vendors: z.array(
@@ -16,18 +51,6 @@ const discoverySchema = z.object({
         })
     ).max(5),
 });
-
-export interface DiscoveredVendor {
-    name: string;
-    reason: string;
-}
-
-export interface ProductDiscoveryResult {
-    vendors: DiscoveredVendor[];
-    results: WebSearchResult[];
-    responseTime: number | null;
-    failed: boolean;
-}
 
 interface DiscoverProductsInput {
     query: string;
@@ -291,45 +314,42 @@ Content: ${result.content}
     };
 }
 
-export type VendorResearchIntent = "PRICING" | "FEATURES" | "GENERAL";
-
-export interface VendorResearchResult {
-    vendor: DiscoveredVendor;
-    results: WebSearchResult[];
-    officialResults?: WebSearchResult[];
-    unverifiedResults?: WebSearchResult[];
-    failedQueries: string[];
-    responseTime: number | null;
-}
-
-interface ResearchVendorsInput {
-    vendors: DiscoveredVendor[];
-    intent: VendorResearchIntent;
-    searchProvider: WebSearchProvider;
-}
-
-function buildVendorResearchQueries(
+function buildVendorResearchQuery(
     vendor: DiscoveredVendor,
-    intent: VendorResearchIntent
-): string[] {
-    switch (intent) {
+    dimension: VendorResearchDimension
+): string {
+    switch (dimension) {
         case "PRICING":
-            return [
-                `"${vendor.name}" official pricing page`,
-                `"${vendor.name}" plans monthly billing per-seat pricing`,
-            ];
+            return `"${vendor.name}" official pricing plans monthly billing per-seat cost`;
 
         case "FEATURES":
-            return [
-                `"${vendor.name}" official features page`,
-                `"${vendor.name}" plan limits features documentation`,
-            ];
+            return `"${vendor.name}" official CRM features plan feature comparison`;
+
+        case "USER_LIMITS":
+            return `"${vendor.name}" official CRM user seat contact record usage limits`;
+
+        case "RESTRICTIONS":
+            return `"${vendor.name}" official CRM plan restrictions limitations add-ons feature availability`;
+    }
+}
+
+function resolveResearchDimensions(
+    intent: VendorResearchIntent,
+    dimensions?: VendorResearchDimension[]
+): VendorResearchDimension[] {
+    if (dimensions?.length) {
+        return [...new Set(dimensions)];
+    }
+
+    switch (intent) {
+        case "PRICING":
+            return ["PRICING"];
+
+        case "FEATURES":
+            return ["FEATURES"];
 
         case "GENERAL":
-            return [
-                `"${vendor.name}" official pricing plans per user`,
-                `"${vendor.name}" official features plans limits`,
-            ];
+            return ["PRICING", "FEATURES"];
     }
 }
 
@@ -404,6 +424,7 @@ async function runVendorSearchBatch(
 export async function researchVendors({
     vendors,
     intent,
+    dimensions,
     searchProvider,
 }: ResearchVendorsInput): Promise<VendorResearchResult[]> {
     const uniqueVendors = new Map<string, DiscoveredVendor>();
@@ -416,60 +437,111 @@ export async function researchVendors({
         }
     }
 
+    const researchDimensions = resolveResearchDimensions(
+        intent,
+        dimensions
+    );
+
     return Promise.all(
         [...uniqueVendors.values()].map(async (vendor) => {
-            const queries = buildVendorResearchQueries(vendor, intent);
             const officialDomains = getOfficialVendorDomains(vendor);
 
-            let searchBatch: SearchBatchResult;
+            const researchByDimension: Partial<
+                Record<VendorResearchDimension, WebSearchResult[]>
+            > = {};
 
-            if (officialDomains.length > 0) {
-                const targetedBatch = await runVendorSearchBatch(
-                    queries,
-                    searchProvider,
-                    officialDomains
-                );
+            const failedQueries: string[] = [];
+            let responseTime = 0;
+            let hasResponseTime = false;
 
-                // Never trust the provider's domain filter alone.
-                const matchingOfficialResults = targetedBatch.results.filter(
-                    (result) => resultMatchesDomains(result, officialDomains)
-                );
+            for (const dimension of researchDimensions) {
+                const query = buildVendorResearchQuery(vendor, dimension);
 
-                if (matchingOfficialResults.length > 0) {
-                    searchBatch = {
-                        ...targetedBatch,
-                        results: matchingOfficialResults,
-                    };
-                } else {
-                    // The official-domain search was empty or returned mismatched
-                    // domains. Retry broadly so useful third-party evidence is kept.
-                    const fallbackBatch = await runVendorSearchBatch(
-                        queries,
-                        searchProvider
+                let searchBatch: SearchBatchResult;
+
+                if (officialDomains.length > 0) {
+                    const targetedBatch = await runVendorSearchBatch(
+                        [query],
+                        searchProvider,
+                        officialDomains
                     );
 
-                    searchBatch = {
-                        results: fallbackBatch.results,
-                        failedQueries: [
-                            ...targetedBatch.failedQueries,
-                            ...fallbackBatch.failedQueries,
-                        ],
-                        responseTime:
-                            targetedBatch.responseTime === null
-                                ? fallbackBatch.responseTime
-                                : fallbackBatch.responseTime === null
-                                    ? targetedBatch.responseTime
-                                    : targetedBatch.responseTime + fallbackBatch.responseTime,
-                    };
+                    const matchingOfficialResults =
+                        targetedBatch.results.filter((result) =>
+                            resultMatchesDomains(result, officialDomains)
+                        );
+
+                    if (matchingOfficialResults.length > 0) {
+                        searchBatch = {
+                            ...targetedBatch,
+                            results: matchingOfficialResults,
+                        };
+                    } else {
+                        const fallbackBatch = await runVendorSearchBatch(
+                            [query],
+                            searchProvider
+                        );
+
+                        searchBatch = {
+                            results: fallbackBatch.results,
+                            failedQueries: [
+                                ...targetedBatch.failedQueries,
+                                ...fallbackBatch.failedQueries,
+                            ],
+                            responseTime:
+                                targetedBatch.responseTime === null
+                                    ? fallbackBatch.responseTime
+                                    : fallbackBatch.responseTime === null
+                                        ? targetedBatch.responseTime
+                                        : targetedBatch.responseTime +
+                                        fallbackBatch.responseTime,
+                        };
+                    }
+                } else {
+                    searchBatch = await runVendorSearchBatch(
+                        [query],
+                        searchProvider
+                    );
                 }
-            } else {
-                searchBatch = await runVendorSearchBatch(
-                    queries,
-                    searchProvider
+
+                // Tag results before merging so their originating research
+                // dimension is retained even when URLs appear in other searches.
+                researchByDimension[dimension] = searchBatch.results.map(
+                    (result) => ({
+                        ...result,
+                        researchDimension: dimension,
+                    })
                 );
+
+                failedQueries.push(...searchBatch.failedQueries);
+
+                if (searchBatch.responseTime !== null) {
+                    responseTime += searchBatch.responseTime;
+                    hasResponseTime = true;
+                }
             }
 
-            const results = searchBatch.results.map((result) => {
+            // Deduplicate by URL and dimension. The same URL may legitimately
+            // support more than one research dimension.
+            const uniqueResults = new Map<string, WebSearchResult>();
+
+            for (const [dimension, dimensionResults] of Object.entries(
+                researchByDimension
+            ) as Array<[VendorResearchDimension, WebSearchResult[]]>) {
+                for (const result of dimensionResults ?? []) {
+                    const normalizedUrl = result.url
+                        .trim()
+                        .replace(/\/+$/, "")
+                        .toLowerCase();
+                    const key = `${normalizedUrl}|${dimension}`;
+
+                    if (!uniqueResults.has(key)) {
+                        uniqueResults.set(key, result);
+                    }
+                }
+            }
+
+            const annotateSource = (result: WebSearchResult): WebSearchResult => {
                 const likelyVendorOwned = isLikelyOfficialVendorResult(
                     vendor,
                     result
@@ -488,7 +560,19 @@ export async function researchVendors({
                     sourceKind,
                     officialOwnershipVerified,
                 };
-            });
+            };
+
+            const results = [...uniqueResults.values()].map(annotateSource);
+
+            const annotatedResearchByDimension: Partial<
+                Record<VendorResearchDimension, WebSearchResult[]>
+            > = {};
+
+            for (const dimension of researchDimensions) {
+                annotatedResearchByDimension[dimension] = (
+                    researchByDimension[dimension] ?? []
+                ).map(annotateSource);
+            }
 
             return {
                 vendor,
@@ -499,8 +583,9 @@ export async function researchVendors({
                 unverifiedResults: results.filter(
                     (result) => result.sourceKind === "UNVERIFIED"
                 ),
-                failedQueries: searchBatch.failedQueries,
-                responseTime: searchBatch.responseTime,
+                failedQueries,
+                responseTime: hasResponseTime ? responseTime : null,
+                researchByDimension: annotatedResearchByDimension,
             };
         })
     );
@@ -523,6 +608,7 @@ const PRODUCT_DISCOVERY_PATTERNS = [
     /\brecommend\b/i,
     /\btop\s+\d+\b/i,
     /\bbest\s+\d+\b/i,
+    /\b(?:research|compare|evaluate)\b[\s\S]{0,100}\b(?:\d+|one|two|three|four|five)\b[\s\S]{0,60}\b(?:crm|tools|products|platforms|services|apps)\b/i,
     /\bfind\s+\d+\s+(?:tools|products|platforms|services|apps)\b/i,
 ];
 

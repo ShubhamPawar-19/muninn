@@ -1,4 +1,6 @@
-
+import type {
+    VendorResearchDimension,
+} from "@/lib/search/product-discovery";
 import { retrieveHistoricalResearch } from "@/lib/research-observations/retrieval";
 import { webSearch } from "@/lib/search";
 import { searchMemories } from "@/lib/memory/retrieval/search";
@@ -17,9 +19,6 @@ import {
     researchDiscoveredProducts,
     researchVendors,
     isProductDiscoveryQuery,
-} from "@/lib/search/product-discovery";
-import type {
-    VendorResearchIntent,
 } from "@/lib/search/product-discovery";
 import { rankWebResults } from "@/lib/search/ranking";
 
@@ -168,19 +167,58 @@ const NON_VENDOR_ENTITY_NAMES = new Set([
     "standard", "premium", "plus", "pro", "growth", "team", "i",
 ]);
 
-function getDirectVendorResearchIntent(
+function getProductResearchDimensions(
     query: string
-): VendorResearchIntent | null {
-    if (/\b(pricing|price|cost|plans?)\b/i.test(query)) {
+): VendorResearchDimension[] {
+    const dimensions: VendorResearchDimension[] = [];
+
+    if (/\b(pricing|price|cost|billing|plans?)\b/i.test(query)) {
+        dimensions.push("PRICING");
+    }
+
+    if (/\b(features?|capabilities)\b/i.test(query)) {
+        dimensions.push("FEATURES");
+    }
+
+    if (
+        /\b(user limits?|seat limits?|number of users|team size|contact limits?|record limits?|usage limits?)\b/i.test(
+            query
+        )
+    ) {
+        dimensions.push("USER_LIMITS");
+    }
+
+    if (
+        /\b(restrictions?|limitations?|constraints?|add-ons?|feature availability)\b/i.test(
+            query
+        )
+    ) {
+        dimensions.push("RESTRICTIONS");
+    }
+
+    return dimensions;
+}
+
+function getVendorResearchIntent(
+    dimensions: VendorResearchDimension[]
+): "PRICING" | "FEATURES" | "GENERAL" {
+    if (dimensions.includes("PRICING")) {
         return "PRICING";
     }
 
-    if (/\b(features?|capabilities|limits?)\b/i.test(query)) {
+    if (dimensions.includes("FEATURES")) {
         return "FEATURES";
     }
 
-    return null;
+    return "GENERAL";
 }
+
+function getWebResultDeduplicationKey(
+    result: WebSearchResult
+): string {
+    return `${result.url}::${result.researchDimension ?? "GENERAL"}`;
+}
+
 
 /**
  * Resolve a direct vendor only when a non-generic entity from the query
@@ -368,8 +406,8 @@ export async function retrieveContext(
                         };
                     }
 
-                    const discoveryResearchIntent =
-                        getDirectVendorResearchIntent(input.query) ?? "GENERAL";
+                    const discoveryResearchDimensions =
+                        getProductResearchDimensions(input.query);
 
                     const vendorResearch = dependencies.productResearcher
                         ? await productResearcher(
@@ -378,7 +416,8 @@ export async function retrieveContext(
                         )
                         : await vendorResearcher({
                             vendors: discovery.vendors,
-                            intent: discoveryResearchIntent,
+                            intent: getVendorResearchIntent(discoveryResearchDimensions),
+                            dimensions: discoveryResearchDimensions,
                             searchProvider,
                         });
 
@@ -388,11 +427,16 @@ export async function retrieveContext(
                     >();
 
                     for (const result of discovery.results) {
-                        uniqueResults.set(result.url, {
+                        const discoveryResult: WebSearchResult = {
                             ...result,
                             vendorName: null,
                             sourceKind: "DISCOVERY",
-                        });
+                        };
+
+                        uniqueResults.set(
+                            getWebResultDeduplicationKey(discoveryResult),
+                            discoveryResult
+                        );
                     }
 
                     let additionalResponseTime = 0;
@@ -400,7 +444,7 @@ export async function retrieveContext(
                     let failedSearchCount = 0;
                     let vendorsWithoutResults = 0;
 
-                    
+
                     for (const research of vendorResearch) {
                         failedSearchCount += research.failedQueries.length;
 
@@ -414,8 +458,10 @@ export async function retrieveContext(
                         }
 
                         for (const result of research.results) {
-                            if (!uniqueResults.has(result.url)) {
-                                uniqueResults.set(result.url, result);
+                            const key = getWebResultDeduplicationKey(result);
+
+                            if (!uniqueResults.has(key)) {
+                                uniqueResults.set(key, result);
                             }
                         }
                     }
@@ -490,11 +536,10 @@ export async function retrieveContext(
             }
 
             // Direct vendor research reuses the shared vendor research pipeline.
-            const vendorResearchIntent = getDirectVendorResearchIntent(
-                input.query
-            );
+            const vendorResearchDimensions =
+                getProductResearchDimensions(input.query);
 
-            if (vendorResearchIntent) {
+            if (vendorResearchDimensions.length > 0) {
                 const vendor = resolveDirectVendor(
                     understanding.entities,
                     firstResult.results
@@ -504,14 +549,18 @@ export async function retrieveContext(
                     try {
                         const vendorResearch = await vendorResearcher({
                             vendors: [vendor],
-                            intent: vendorResearchIntent,
+                            intent: getVendorResearchIntent(vendorResearchDimensions),
+                            dimensions: vendorResearchDimensions,
                             searchProvider,
                         });
 
                         const uniqueResults = new Map<string, WebSearchResult>();
 
                         for (const result of firstResult.results) {
-                            uniqueResults.set(result.url, result);
+                            uniqueResults.set(
+                                getWebResultDeduplicationKey(result),
+                                result
+                            );
                         }
 
                         let failedSearchCount = 0;
@@ -529,8 +578,10 @@ export async function retrieveContext(
                             }
 
                             for (const result of research.results) {
-                                if (!uniqueResults.has(result.url)) {
-                                    uniqueResults.set(result.url, result);
+                                const key = getWebResultDeduplicationKey(result);
+
+                                if (!uniqueResults.has(key)) {
+                                    uniqueResults.set(key, result);
                                 }
                             }
                         }
@@ -540,16 +591,16 @@ export async function retrieveContext(
 
                         return {
                             result: {
-                                query: `${firstResult.query} | ${vendor.name} ${vendorResearchIntent.toLowerCase()} research`,
+                                query: `${firstResult.query} | ${vendor.name} ${vendorResearchDimensions.join(", ").toLowerCase()} research`,
                                 results: [...uniqueResults.values()],
                                 responseTime:
                                     firstResult.responseTime !== null &&
-                                    hasAdditionalResponseTime
+                                        hasAdditionalResponseTime
                                         ? firstResult.responseTime + additionalResponseTime
                                         : firstResult.responseTime ??
-                                          (hasAdditionalResponseTime
-                                              ? additionalResponseTime
-                                              : null),
+                                        (hasAdditionalResponseTime
+                                            ? additionalResponseTime
+                                            : null),
                             },
                             status: isPartial ? "PARTIAL" as const : "SUCCESS" as const,
                             error: isPartial

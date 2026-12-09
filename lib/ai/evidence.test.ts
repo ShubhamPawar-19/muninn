@@ -616,3 +616,119 @@ test("preserves official ownership verification on web references", () => {
     false
   );
 });
+
+
+test("preserves research dimension in web evidence and references", () => {
+  const evidence = {
+    understanding: {
+      originalQuery: "Compare CRM pricing",
+      searchTerms: ["CRM", "pricing"],
+      entities: ["CRM"],
+      intent: "GENERAL_SEARCH",
+      temporalConstraint: null,
+      requiredSources: {
+        memories: false,
+        conversations: false,
+        web: true,
+      },
+    },
+    memories: [],
+    matchedMessages: [],
+    conversationContext: [],
+    historicalEntities: [],
+    historicalResearch: [],
+    historicalObservations: [],
+    webResults: [
+      {
+        title: "Example CRM Pricing",
+        url: "https://example.com/pricing",
+        content: "Pricing information.",
+        score: 0.95,
+        publishedDate: null,
+        researchDimension: "PRICING" as const,
+      },
+    ],
+    webSearchStatus: "SUCCESS",
+  } satisfies RetrievedEvidence;
+
+  const result = formatRetrievedEvidence(evidence);
+  const payload = JSON.parse(result.content);
+  const webReference = result.references.find(
+    (reference) => reference.id === "W1"
+  );
+
+  assert.equal(payload.webResults[0].researchDimension, "PRICING");
+  assert.deepEqual(
+    payload.webResults[0].researchDimensions,
+    ["PRICING"]
+  );
+
+  assert.ok(webReference);
+  assert.equal(webReference.researchDimension, "PRICING");
+  assert.deepEqual(webReference.researchDimensions, ["PRICING"]);
+});
+
+test("merges research dimensions for duplicate URLs without creating duplicate citations", () => {
+  const evidence = {
+    understanding: {
+      originalQuery: "Compare CRM pricing and features",
+      searchTerms: ["CRM", "pricing", "features"],
+      entities: ["CRM"],
+      intent: "GENERAL_SEARCH",
+      temporalConstraint: null,
+      requiredSources: {
+        memories: false,
+        conversations: false,
+        web: true,
+      },
+    },
+    memories: [],
+    matchedMessages: [],
+    conversationContext: [],
+    historicalEntities: [],
+    historicalResearch: [],
+    historicalObservations: [],
+    webResults: [
+      {
+        title: "Example CRM",
+        url: "https://example.com",
+        content: "CRM pricing and features.",
+        score: 0.95,
+        publishedDate: null,
+        researchDimension: "PRICING" as const,
+      },
+      {
+        title: "Example CRM",
+        url: "https://example.com",
+        content: "CRM pricing and features.",
+        score: 0.90,
+        publishedDate: null,
+        researchDimension: "FEATURES" as const,
+      },
+    ],
+    webSearchStatus: "SUCCESS",
+  } satisfies RetrievedEvidence;
+
+  const result = formatRetrievedEvidence(evidence);
+  const payload = JSON.parse(result.content);
+  const webReferences = result.references.filter(
+    (reference) => reference.type === "web"
+  );
+
+  assert.equal(payload.webResults.length, 1);
+  assert.equal(webReferences.length, 1);
+
+  assert.equal(payload.webResults[0].id, "W1");
+  assert.equal(payload.webResults[0].researchDimension, "PRICING");
+  assert.deepEqual(
+    payload.webResults[0].researchDimensions,
+    ["PRICING", "FEATURES"]
+  );
+
+  assert.equal(webReferences[0].id, "W1");
+  assert.equal(webReferences[0].researchDimension, "PRICING");
+  assert.deepEqual(
+    webReferences[0].researchDimensions,
+    ["PRICING", "FEATURES"]
+  );
+});

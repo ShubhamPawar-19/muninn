@@ -4,6 +4,12 @@ export type ResearchSourceKind =
   | "LIKELY_VENDOR_OWNED"
   | "UNVERIFIED";
 
+export type ResearchDimension =
+  | "PRICING"
+  | "FEATURES"
+  | "USER_LIMITS"
+  | "RESTRICTIONS";
+
 export interface WebSearchInput {
   query: string;
   maxResults?: number;
@@ -19,6 +25,7 @@ export interface WebSearchResult {
 
   vendorName?: string | null;
   sourceKind?: ResearchSourceKind;
+  researchDimension?: ResearchDimension | null;
 
   // True only when the result matches a manually curated vendor domain.
   officialOwnershipVerified?: boolean;

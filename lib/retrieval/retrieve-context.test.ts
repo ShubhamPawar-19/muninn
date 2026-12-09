@@ -661,3 +661,148 @@ test("uses product discovery and vendor research for shortlist requests", async 
         )
     );
 });
+
+
+test("passes all four CRM research dimensions and preserves same URL across dimensions", async () => {
+  const discoverySource: WebSearchResult = {
+    title: "CRM platforms",
+    url: "https://example.com/crm-platforms",
+    content: "HubSpot and Pipedrive are CRM platforms.",
+    score: 0.9,
+    publishedDate: null,
+  };
+
+  const sharedUrl = "https://www.hubspot.com/pricing";
+
+  const pricingSource: WebSearchResult = {
+    title: "HubSpot Pricing",
+    url: sharedUrl,
+    content: "HubSpot pricing plans and billing conditions.",
+    score: 0.95,
+    publishedDate: null,
+    vendorName: "HubSpot",
+    researchDimension: "PRICING",
+  };
+
+  const featuresSource: WebSearchResult = {
+    title: "HubSpot Features",
+    url: "https://www.hubspot.com/products",
+    content: "HubSpot CRM features.",
+    score: 0.9,
+    publishedDate: null,
+    vendorName: "HubSpot",
+    researchDimension: "FEATURES",
+  };
+
+  const userLimitsSource: WebSearchResult = {
+    title: "HubSpot User Limits",
+    url: "https://example.com/hubspot/users",
+    content: "HubSpot user and seat limits.",
+    score: 0.9,
+    publishedDate: null,
+    vendorName: "HubSpot",
+    researchDimension: "USER_LIMITS",
+  };
+
+  const restrictionsSource: WebSearchResult = {
+    title: "HubSpot Restrictions",
+    url: sharedUrl,
+    content: "HubSpot plan restrictions and feature availability.",
+    score: 0.9,
+    publishedDate: null,
+    vendorName: "HubSpot",
+    researchDimension: "RESTRICTIONS",
+  };
+
+  let researcherCalled = false;
+
+  const result = await retrieveContext(
+    {
+      userId: "nonexistent-user",
+      query:
+        "I'm evaluating CRM tools for a 20-person sales team. Research and compare three suitable CRM products, focusing on pricing and billing conditions, features, user limits, and important restrictions.",
+      referenceDate: new Date("2026-12-09T10:00:00.000Z"),
+      timeZone: "Asia/Kolkata",
+      currentMessageId: "test-current-message",
+    },
+    {
+      webSearchProvider: {
+        async search(input) {
+          throw new Error(
+            `Unexpected direct search: ${input.query}`
+          );
+        },
+      },
+
+      productDiscoverer: async () => ({
+        vendors: [
+          { name: "HubSpot", reason: "Sales CRM" },
+          { name: "Pipedrive", reason: "Sales CRM" },
+        ],
+        results: [discoverySource],
+        responseTime: 0.2,
+        failed: false,
+      }),
+
+      vendorResearcher: async ({ vendors, dimensions }) => {
+        researcherCalled = true;
+
+        assert.deepEqual(dimensions, [
+          "PRICING",
+          "FEATURES",
+          "USER_LIMITS",
+          "RESTRICTIONS",
+        ]);
+
+        assert.equal(vendors.length, 2);
+
+        return [
+          {
+            vendor: vendors[0],
+            results: [
+              pricingSource,
+              featuresSource,
+              userLimitsSource,
+            ],
+            failedQueries: [],
+            responseTime: 0.3,
+          },
+          {
+            vendor: vendors[1],
+            results: [restrictionsSource],
+            failedQueries: [],
+            responseTime: 0.3,
+          },
+        ];
+      },
+    }
+  );
+
+  assert.equal(researcherCalled, true);
+  assert.equal(result.evidence.webSearchStatus, "SUCCESS");
+
+  const sharedUrlResults = result.evidence.webResults.filter(
+    (item) => item.url === sharedUrl
+  );
+
+  assert.equal(sharedUrlResults.length, 2);
+
+  assert.deepEqual(
+    new Set(
+      sharedUrlResults.map((item) => item.researchDimension)
+    ),
+    new Set(["PRICING", "RESTRICTIONS"])
+  );
+
+  assert.ok(
+    result.evidence.webResults.some(
+      (item) => item.researchDimension === "FEATURES"
+    )
+  );
+
+  assert.ok(
+    result.evidence.webResults.some(
+      (item) => item.researchDimension === "USER_LIMITS"
+    )
+  );
+});
