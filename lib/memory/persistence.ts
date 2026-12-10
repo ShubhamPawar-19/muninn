@@ -90,7 +90,12 @@ export async function persistMemoriesInTransaction(
 
 // Keep the existing public function working for current callers and tests.
 export async function persistMemories(input: PersistMemoriesInput) {
-  return prisma.$transaction((tx) =>
-    persistMemoriesInTransaction(tx, input)
+  return prisma.$transaction(
+    (tx) => persistMemoriesInTransaction(tx, input),
+    {
+      maxWait: 10_000,
+      timeout: 20_000,
+    }
   );
 }
+

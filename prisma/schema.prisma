@@ -8,6 +8,146 @@ datasource db {
   directUrl = env("DIRECT_URL")
 }
 
+model User {
+  id            String         @id @default(cuid())
+  createdAt     DateTime       @default(now())
+  conversations Conversation[]
+  memories      Memory[]
+}
+
+model Conversation {
+  id        String    @id @default(cuid())
+  title     String    @default("New conversation")
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages  Message[]
+
+  @@index([userId, updatedAt])
+}
+
+model Message {
+  id               String            @id @default(cuid())
+  role             MessageRole
+  content          String
+  createdAt        DateTime          @default(now())
+  conversationId   String
+  memories         Memory[]
+  memoryExtraction MemoryExtraction?
+  conversation     Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  researchRuns     ResearchRun?
+
+  @@index([conversationId, createdAt])
+}
+
+model ResearchRun {
+  id                  String             @id @default(cuid())
+  query               String
+  status              ResearchStatus     @default(PENDING)
+  startedAt           DateTime?
+  completedAt         DateTime?
+  error               String?
+  createdAt           DateTime           @default(now())
+  messageId           String             @unique
+  recoveryScheduledAt DateTime?
+  webStatus           ResearchWebStatus?
+  message             Message            @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  sources             Source[]
+
+  @@index([status, createdAt])
+}
+
+model Source {
+  id               String                   @id @default(cuid())
+  title            String?
+  url              String
+  domain           String?
+  snippet          String?
+  publishedAt      DateTime?
+  retrievedAt      DateTime                 @default(now())
+  researchRunId    String
+  citationId       String?
+  attemptCount     Int                      @default(0)
+  completedAt      DateTime?
+  extractionStatus ResearchExtractionStatus @default(PENDING)
+  lastError        String?
+  startedAt        DateTime?
+  updatedAt        DateTime                 @default(now()) @updatedAt
+  sourceKind       ResearchSourceKind       @default(UNVERIFIED)
+  vendorName       String?
+  observations     ResearchObservation[]
+  researchRun      ResearchRun              @relation(fields: [researchRunId], references: [id], onDelete: Cascade)
+
+  @@unique([researchRunId, url])
+  @@unique([researchRunId, citationId])
+  @@index([researchRunId])
+  @@index([extractionStatus, updatedAt])
+}
+
+model Memory {
+  id              String                   @id @default(cuid())
+  type            MemoryType
+  status          MemoryStatus             @default(ACTIVE)
+  content         String
+  sourceQuote     String?
+  temporalText    String?
+  occurredAt      DateTime?
+  validFrom       DateTime?
+  validTo         DateTime?
+  confidence      Float?
+  userId          String
+  sourceMessageId String
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+  searchVector    Unsupported("tsvector")? @default(dbgenerated("(setweight(to_tsvector('english'::regconfig, COALESCE(content, ''::text)), 'A'::\"char\") || setweight(to_tsvector('english'::regconfig, COALESCE(\"sourceQuote\", ''::text)), 'B'::\"char\"))"))
+  sourceMessage   Message                  @relation(fields: [sourceMessageId], references: [id], onDelete: Cascade)
+  user            User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([searchVector], type: Gin)
+  @@index([userId, status, createdAt])
+  @@index([userId, type, createdAt])
+  @@index([occurredAt])
+  @@index([sourceMessageId])
+}
+
+model MemoryExtraction {
+  id              String                 @id @default(cuid())
+  status          MemoryExtractionStatus @default(PENDING)
+  attemptCount    Int                    @default(0)
+  lastError       String?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+  sourceMessageId String                 @unique
+  sourceMessage   Message                @relation(fields: [sourceMessageId], references: [id], onDelete: Cascade)
+
+  @@index([status, createdAt])
+}
+
+model ResearchObservation {
+  id            String              @id @default(cuid())
+  entity        String
+  category      ObservationCategory
+  attribute     String
+  value         String
+  numericValue  Decimal?            @db.Decimal(18, 6)
+  currency      String?
+  unit          String?
+  plan          String?
+  conditions    String?
+  details       Json?
+  evidenceQuote String
+  observedAt    DateTime            @default(now())
+  createdAt     DateTime            @default(now())
+  sourceId      String
+  source        Source              @relation(fields: [sourceId], references: [id], onDelete: Cascade)
+
+  @@index([sourceId])
+  @@index([entity, category, attribute, observedAt])
+}
+
 enum MessageRole {
   USER
   ASSISTANT
@@ -28,8 +168,8 @@ enum ResearchStatus {
   PENDING
   RUNNING
   COMPLETED
-  PARTIAL
   FAILED
+  PARTIAL
 }
 
 enum ResearchSourceKind {
@@ -70,194 +210,4 @@ enum MemoryExtractionStatus {
   RUNNING
   COMPLETED
   FAILED
-}
-
-model User {
-  id            String         @id @default(cuid())
-  createdAt     DateTime       @default(now())
-  conversations Conversation[]
-  memories      Memory[]
-}
-
-model Conversation {
-  id        String   @id @default(cuid())
-  title     String   @default("New conversation")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  userId String
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  messages Message[]
-
-  @@index([userId, updatedAt])
-}
-
-model Message {
-  id        String      @id @default(cuid())
-  role      MessageRole
-  content   String      @db.Text
-  createdAt DateTime    @default(now())
-
-  memoryExtraction MemoryExtraction?
-
-  conversationId String
-  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
-
-  researchRuns ResearchRun[]
-  memories     Memory[]
-
-  @@index([conversationId, createdAt])
-}
-
-model ResearchRun {
-  id        String         @id @default(cuid())
-  query     String         @db.Text
-  status    ResearchStatus @default(PENDING)
-
-  // Original web-search outcome, preserved for recovery.
-  webStatus ResearchWebStatus?
-
-  // Recovery scheduler cooldown.
-  recoveryScheduledAt DateTime?
-
-  startedAt   DateTime?
-  completedAt DateTime?
-  error       String?        @db.Text
-  createdAt   DateTime       @default(now())
-
-  messageId String   @unique
-  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
-  sources   Source[]
-
-  @@index([status, createdAt])
-}
-
-model Source {
-  id          String    @id @default(cuid())
-  title       String?
-  url         String    @db.Text
-  domain      String?
-  snippet     String?   @db.Text
-  publishedAt DateTime?
-  retrievedAt DateTime  @default(now())
-  citationId  String?
-
-    // Product research provenance.
-  vendorName String?
-  sourceKind ResearchSourceKind @default(UNVERIFIED)
-
-  // Research observation extraction lifecycle.
-  extractionStatus ResearchExtractionStatus @default(PENDING)
-  attemptCount     Int                       @default(0)
-  lastError        String?                   @db.Text
-  startedAt        DateTime?
-  completedAt      DateTime?
-  updatedAt        DateTime                  @default(now()) @updatedAt
-
-  observations ResearchObservation[]
-
-  researchRunId String
-  researchRun   ResearchRun @relation(fields: [researchRunId], references: [id], onDelete: Cascade)
-
-  @@unique([researchRunId, url])
-  @@unique([researchRunId, citationId])
-  @@index([researchRunId])
-  @@index([extractionStatus, updatedAt])
-}
-
-model Memory {
-  id      String       @id @default(cuid())
-  type    MemoryType
-  status  MemoryStatus @default(ACTIVE)
-  content String       @db.Text
-
-  // Original evidence supporting this memory.
-  sourceQuote String? @db.Text
-
-  // PostgreSQL-generated full-text search vector.
-  searchVector Unsupported("tsvector")? @default(dbgenerated("(setweight(to_tsvector('english'::regconfig, COALESCE(content, ''::text)), 'A'::\"char\") || setweight(to_tsvector('english'::regconfig, COALESCE(\"sourceQuote\", ''::text)), 'B'::\"char\"))"))
-
-  // Temporal information.
-  temporalText String?
-  occurredAt   DateTime?
-  validFrom    DateTime?
-  validTo      DateTime?
-
-  // Extraction confidence (0 to 1).
-  confidence Float?
-
-  // Ownership and provenance.
-  userId String
-  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
-
-  sourceMessageId String
-  sourceMessage   Message @relation(fields: [sourceMessageId], references: [id], onDelete: Cascade)
-
-  // Recording and modification timestamps.
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@index([searchVector], type: Gin)
-  @@index([userId, status, createdAt])
-  @@index([userId, type, createdAt])
-  @@index([occurredAt])
-  @@index([sourceMessageId])
-}
-
-model MemoryExtraction {
-  id     String                 @id @default(cuid())
-  status MemoryExtractionStatus @default(PENDING)
-
-  // Number of times extraction has been attempted.
-  attemptCount Int @default(0)
-
-  // Error details when extraction fails.
-  lastError String? @db.Text
-
-  // Processing timestamps.
-  startedAt   DateTime?
-  completedAt DateTime?
-
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  // One extraction record per source message.
-  sourceMessageId String  @unique
-  sourceMessage   Message @relation(fields: [sourceMessageId], references: [id], onDelete: Cascade)
-
-  @@index([status, createdAt])
-}
-
-model ResearchObservation {
-  id String @id @default(cuid())
-
-  // What entity and fact were observed?
-  entity    String
-  category  ObservationCategory
-  attribute String
-  value     String              @db.Text
-
-  // Optional structured values for comparisons.
-  numericValue Decimal? @db.Decimal(18, 6)
-  currency     String?
-  unit         String?
-  plan         String?
-  conditions   String?  @db.Text
-
-  // Additional category-specific information.
-  details Json?
-
-  // Evidence supporting this observation.
-  evidenceQuote String @db.Text
-
-  // When this fact was observed.
-  observedAt DateTime @default(now())
-  createdAt  DateTime @default(now())
-
-  sourceId String
-  source   Source @relation(fields: [sourceId], references: [id], onDelete: Cascade)
-
-  @@index([sourceId])
-  @@index([entity, category, attribute, observedAt])
 }

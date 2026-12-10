@@ -47,43 +47,51 @@ export async function claimMemoryExtraction({
     sourceMessageId,
 }: ClaimExtractionInput): Promise<ClaimExtractionResult> {
     try {
-        return await prisma.$transaction(async (tx) => {
-            // Verify that the source belongs to this user.
-            const sourceMessage = await tx.message.findFirst({
-                where: {
-                    id: sourceMessageId,
-                    role: "USER",
-                    conversation: {
-                        userId,
+
+        return await prisma.$transaction(
+            async (tx) => {
+                // Verify that the source belongs to this user.
+                const sourceMessage = await tx.message.findFirst({
+                    where: {
+                        id: sourceMessageId,
+                        role: "USER",
+                        conversation: {
+                            userId,
+                        },
                     },
-                },
-                select: {
-                    id: true,
-                },
-            });
+                    select: {
+                        id: true,
+                    },
+                });
 
-            if (!sourceMessage) {
-                throw new Error(
-                    "Source user message not found for the specified user."
-                );
+                if (!sourceMessage) {
+                    throw new Error(
+                        "Source user message not found for the specified user."
+                    );
+                }
+
+                // Create the extraction record before calling the LLM.
+                const extraction = await tx.memoryExtraction.create({
+                    data: {
+                        sourceMessageId,
+                        status: "RUNNING",
+                        attemptCount: 1,
+                        startedAt: new Date(),
+                    },
+                });
+
+                return {
+                    claimed: true,
+                    extractionId: extraction.id,
+                    attemptCount: extraction.attemptCount,
+                };
+            },
+            {
+                maxWait: 10_000,
+                timeout: 10_000,
             }
+        );
 
-            // Create the extraction record before calling the LLM.
-            const extraction = await tx.memoryExtraction.create({
-                data: {
-                    sourceMessageId,
-                    status: "RUNNING",
-                    attemptCount: 1,
-                    startedAt: new Date(),
-                },
-            });
-
-            return {
-                claimed: true,
-                extractionId: extraction.id,
-                attemptCount: extraction.attemptCount,
-            };
-        });
     } catch (error) {
         // A unique constraint conflict means another request
         // has already claimed this source message.
