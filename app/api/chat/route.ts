@@ -14,6 +14,7 @@ import {
 } from "@/lib/ai/citations";
 import { verifyClaims } from "@/lib/ai/verification/verifier";
 import { enforceVerifiedResponse } from "@/lib/ai/verification/response-guard";
+import { assessCitationCompliance } from "@/lib/ai/verification/citation-compliance";
 
 const DEV_USER_ID = "local-dev-user";
 
@@ -343,31 +344,6 @@ Available evidence:
 ${formattedEvidence.content}
 `;
 
-    // Temporary diagnostics. This is a rough estimate, not Groq's tokenizer.
-    const estimateTokens = (text: string) => Math.ceil(text.length / 3);
-
-    const systemTokens = estimateTokens(SYSTEM_PROMPT);
-    const evidenceTokens = estimateTokens(evidencePrompt);
-    const historyTokens = history.reduce(
-      (total, item) => total + estimateTokens(item.content),
-      0
-    );
-
-    console.log("Muninn prompt diagnostics:", {
-      systemCharacters: SYSTEM_PROMPT.length,
-      systemTokens,
-      evidenceCharacters: evidencePrompt.length,
-      evidenceTokens,
-      historyMessages: history.length,
-      historyTokens,
-      estimatedInputTokens:
-        systemTokens + evidenceTokens + historyTokens,
-      completionReserve: 800,
-      estimatedTotal:
-        systemTokens + evidenceTokens + historyTokens + 800,
-      configuredTpm: process.env.GROQ_TPM_LIMIT ?? "6500 (default)",
-    });
-
     // Reproduce the exact citation mapping used by formatRetrievedEvidence.
     const researchSources: ResearchSourceInput[] = [];
     const seenResearchUrls = new Set<string>();
@@ -421,6 +397,10 @@ ${formattedEvidence.content}
 
     const claimAssociations = associateClaimsWithCitations(
       result.content
+    );
+
+    const citationCompliance = assessCitationCompliance(
+      claimAssociations
     );
 
     const claimEvidence = resolveClaimEvidence(
@@ -532,6 +512,7 @@ ${formattedEvidence.content}
         blocked: guardedResponse.blocked,
         reason: guardedResponse.reason,
       },
+      citationCompliance,
       citationValidation: {
         referencesValid: citationValidation.referencesValid,
         semanticSupportVerified:
