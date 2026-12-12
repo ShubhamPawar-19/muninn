@@ -152,15 +152,28 @@ function normalizeExtractionOutput(parsedJson: unknown): unknown {
   return {
     ...parsedJson,
     observations: output.observations.map((observation: unknown) => {
-      if (
-        typeof observation !== "object" ||
-        observation === null ||
-        Array.isArray(observation)
-      ) {
-        return observation;
+      let normalizedObservation = observation;
+
+      // Some model responses serialize individual observations
+      // as JSON strings instead of returning JSON objects.
+      if (typeof normalizedObservation === "string") {
+        try {
+          normalizedObservation = JSON.parse(normalizedObservation);
+        } catch {
+          // Leave malformed strings unchanged so Zod rejects them.
+          return observation;
+        }
       }
 
-      const candidate = observation as Record<string, unknown>;
+      if (
+        typeof normalizedObservation !== "object" ||
+        normalizedObservation === null ||
+        Array.isArray(normalizedObservation)
+      ) {
+        return normalizedObservation;
+      }
+
+      const candidate = normalizedObservation as Record<string, unknown>;
 
       return {
         ...candidate,

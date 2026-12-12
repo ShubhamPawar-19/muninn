@@ -49,6 +49,87 @@ const validObservation = {
 };
 
 describe("extractResearchObservations", () => {
+    it("normalizes JSON-stringified observation objects", async () => {
+    const stringifiedObservation = JSON.stringify(validObservation);
+
+    const provider = new MockLLMProvider(
+      JSON.stringify({
+        observations: [
+          validObservation,
+          stringifiedObservation,
+        ],
+      })
+    );
+
+    const result = await extractResearchObservations(source, provider);
+
+    assert.equal(result.observations.length, 2);
+    assert.equal(result.observations[0].attribute, "Professional plan price");
+    assert.equal(result.observations[1].attribute, "Professional plan price");
+    assert.equal(result.rejectedCount, 0);
+  });
+
+  it("normalizes mixed object and stringified observation arrays", async () => {
+    const secondObservation = {
+      ...validObservation,
+      category: "FEATURE",
+      attribute: "Workflow automation",
+      value: "Includes workflow automation",
+      numericValue: null,
+      currency: null,
+      unit: null,
+      plan: null,
+      evidenceQuote: "includes workflow automation",
+    };
+
+    const provider = new MockLLMProvider(
+      JSON.stringify({
+        observations: [
+          validObservation,
+          JSON.stringify(secondObservation),
+        ],
+      })
+    );
+
+    const result = await extractResearchObservations(source, provider);
+
+    assert.equal(result.observations.length, 2);
+    assert.equal(result.observations[0].category, "PRICE");
+    assert.equal(result.observations[1].category, "FEATURE");
+    assert.equal(result.rejectedCount, 0);
+  });
+
+  it("rejects malformed JSON strings inside the observations array", async () => {
+    const provider = new MockLLMProvider(
+      JSON.stringify({
+        observations: [
+          validObservation,
+          '{"entity":"Broken observation"',
+        ],
+      })
+    );
+
+    await assert.rejects(
+      () => extractResearchObservations(source, provider),
+      /invalid schema/
+    );
+  });
+
+  it("rejects valid JSON strings that do not contain observation objects", async () => {
+    const provider = new MockLLMProvider(
+      JSON.stringify({
+        observations: [
+          validObservation,
+          JSON.stringify("not an observation object"),
+        ],
+      })
+    );
+
+    await assert.rejects(
+      () => extractResearchObservations(source, provider),
+      /invalid schema/
+    );
+  });
   it("extracts observations with exact source quotes", async () => {
     const provider = new MockLLMProvider(
       JSON.stringify({
