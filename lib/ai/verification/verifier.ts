@@ -1,7 +1,7 @@
 
 import { llm, type LLMProvider } from "@/lib/ai";
 import type { ClaimEvidence } from "@/lib/ai/citations";
-
+import { isPricingClaim } from "./pricing";
 import type {
     AttributionStatus,
     ClaimVerificationResult,
@@ -37,14 +37,6 @@ function requiresUserAttribution(claim: string): boolean {
 function requiresOfficialSource(query: string): boolean {
     return /\b(?:official|officially|from the vendor|vendor website|vendor's website|official website|official pricing|official source)\b/i
         .test(query);
-}
-
-function isPricingClaim(claim: string): boolean {
-    return (
-        /\b(?:costs?|priced at|starting at|per user|per seat|monthly price|annual price|plan price|pricing|price)\b/i
-            .test(claim) ||
-        /(?:[$₹€£]\s?\d|\b(?:USD|INR|EUR|GBP)\s?\d)/i.test(claim)
-    );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

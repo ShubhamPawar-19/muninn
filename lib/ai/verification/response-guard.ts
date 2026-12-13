@@ -1,10 +1,12 @@
 
 import type { ClaimVerificationResult } from "./schemas";
+import { isPricingClaim } from "./pricing";
 
 interface EnforceVerifiedResponseInput {
   query: string;
   content: string;
   verification: ClaimVerificationResult;
+  uncitedClaims: string[];
 }
 
 interface EnforcedResponse {
@@ -13,28 +15,53 @@ interface EnforcedResponse {
   reason: "OFFICIAL_PRICING_UNVERIFIED" | null;
 }
 
+const PRICING_LIMITATION =
+  "I couldn't independently verify all requested pricing from official vendor sources, so I have excluded unverified prices.";
+
 function requestsOfficialSource(query: string): boolean {
   return /\b(?:official|officially|from the vendor|vendor website|vendor's website|official website|official pricing|official source)\b/i.test(
     query
   );
 }
 
-function containsPricingClaim(content: string): boolean {
-  return (
-    /\b(?:costs?|priced at|starting at|per user|per seat|monthly price|annual price|plan price|pricing|price)\b/i.test(
-      content
-    ) ||
-    /(?:[$₹€£]\s?\d|\b(?:USD|INR|EUR|GBP)\s?\d)/i.test(content)
+function buildSupportedResponse(
+  verification: ClaimVerificationResult
+): string {
+  if (verification.status !== "COMPLETED") {
+    return PRICING_LIMITATION;
+  }
+
+  const supportedClaims = verification.claims.filter(
+    (claim) =>
+      claim.status === "SUPPORTED" &&
+      claim.referenceIds.length > 0
   );
+
+  const sentences = supportedClaims.map((claim) => {
+    const punctuation = claim.claim.match(/[.!?]+$/)?.[0] ?? ".";
+    const text = claim.claim.replace(/[.!?]+$/, "").trim();
+    const citations = claim.referenceIds
+      .map((id) => `[${id}]`)
+      .join(" ");
+
+    return `${text} ${citations}${punctuation}`;
+  });
+
+  if (sentences.length === 0) {
+    return PRICING_LIMITATION;
+  }
+
+  return `${sentences.join("\n\n")}\n\n${PRICING_LIMITATION}`;
 }
 
 export function enforceVerifiedResponse({
   query,
   content,
   verification,
+  uncitedClaims,
 }: EnforceVerifiedResponseInput): EnforcedResponse {
   const officialSourceRequested = requestsOfficialSource(query);
-  const pricingClaimPresent = containsPricingClaim(content);
+  const pricingClaimPresent = isPricingClaim(content);
 
   if (!officialSourceRequested || !pricingClaimPresent) {
     return {
@@ -44,13 +71,19 @@ export function enforceVerifiedResponse({
     };
   }
 
+  // An uncited pricing claim cannot be considered verified.
+  const hasUnverifiedUncitedPricing = uncitedClaims.some(
+    (claim) => isPricingClaim(claim)
+  );
+
   const pricingClaims = verification.claims.filter((claim) =>
-    containsPricingClaim(claim.claim)
+    isPricingClaim(claim.claim)
   );
 
   const allPricingClaimsVerified =
     verification.status === "COMPLETED" &&
     pricingClaims.length > 0 &&
+    !hasUnverifiedUncitedPricing &&
     pricingClaims.every((claim) => claim.status === "SUPPORTED");
 
   if (allPricingClaimsVerified) {
@@ -62,8 +95,7 @@ export function enforceVerifiedResponse({
   }
 
   return {
-    content:
-      "I couldn't verify the requested pricing from an independently verified official source. The available evidence may include third-party information, so I won't present those prices as official. If you can share the vendor's official pricing page, I can help verify and calculate the costs.",
+    content: buildSupportedResponse(verification),
     blocked: true,
     reason: "OFFICIAL_PRICING_UNVERIFIED",
   };

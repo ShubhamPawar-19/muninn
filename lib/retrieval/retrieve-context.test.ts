@@ -662,6 +662,63 @@ test("uses product discovery and vendor research for shortlist requests", async 
     );
 });
 
+test("uses product discovery for generic CRM research requests", async () => {
+  let discoveryCalled = false;
+  let researchCalled = false;
+
+  const discoveredVendor = {
+    name: "HubSpot CRM",
+    reason: "CRM platform suitable for sales teams",
+  };
+
+  const result = await retrieveContext(
+    {
+      userId: "nonexistent-user",
+      query: "Research CRM software",
+      referenceDate: new Date("2026-12-13T10:00:00.000Z"),
+      timeZone: "Asia/Kolkata",
+      currentMessageId: "test-current-message",
+    },
+    {
+      webSearchProvider: {
+        async search(input) {
+          return {
+            query: input.query,
+            responseTime: 0.1,
+            results: [],
+          };
+        },
+      },
+      productDiscoverer: async () => {
+        discoveryCalled = true;
+
+        return {
+          vendors: [discoveredVendor],
+          results: [],
+          responseTime: 0.1,
+          failed: false,
+        };
+      },
+      productResearcher: async (vendors) => {
+        researchCalled = true;
+        assert.deepEqual(vendors, [discoveredVendor]);
+
+        return [
+          {
+            vendor: discoveredVendor,
+            results: [],
+            failedQueries: [],
+            responseTime: 0.1,
+          },
+        ];
+      },
+    }
+  );
+
+  assert.equal(discoveryCalled, true);
+  assert.equal(researchCalled, true);
+  assert.equal(result.evidence.understanding.requiredSources.web, true);
+});
 
 test("passes all four CRM research dimensions and preserves same URL across dimensions", async () => {
   const discoverySource: WebSearchResult = {
@@ -805,4 +862,53 @@ test("passes all four CRM research dimensions and preserves same URL across dime
       (item) => item.researchDimension === "USER_LIMITS"
     )
   );
+});
+
+test("uses general web search for named-vendor comparisons", async () => {
+  let searchCalled = false;
+  let discoveryCalled = false;
+  let vendorResearchCalled = false;
+
+  const fakeProvider: WebSearchProvider = {
+    async search(input) {
+      searchCalled = true;
+
+      return {
+        query: input.query,
+        responseTime: 0.1,
+        results: [],
+      };
+    },
+  };
+
+  await retrieveContext(
+    {
+      userId: "nonexistent-user",
+      query: "Compare HubSpot and Salesforce",
+      referenceDate: new Date("2026-12-13T10:00:00.000Z"),
+      timeZone: "Asia/Kolkata",
+      currentMessageId: "test-current-message",
+    },
+    {
+      webSearchProvider: fakeProvider,
+      productDiscoverer: async () => {
+        discoveryCalled = true;
+
+        return {
+          vendors: [],
+          results: [],
+          responseTime: 0.1,
+          failed: false,
+        };
+      },
+      vendorResearcher: async () => {
+        vendorResearchCalled = true;
+        return [];
+      },
+    }
+  );
+
+  assert.equal(searchCalled, true);
+  assert.equal(discoveryCalled, false);
+  assert.equal(vendorResearchCalled, false);
 });

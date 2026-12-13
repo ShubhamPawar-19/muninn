@@ -18,7 +18,7 @@ export const processResearch = inngest.createFunction(
     id: "process-research",
     retries: 3,
     concurrency: {
-      limit: 3,
+      limit: 1,
       scope: "env",
       key: '"muninn-db"',
     },
@@ -38,7 +38,7 @@ export const recoverResearch = inngest.createFunction(
     id: "recover-research",
     retries: 2,
     concurrency: {
-      limit: 3,
+      limit: 1,
       scope: "env",
       key: '"muninn-db"',
     },
@@ -59,20 +59,14 @@ export const recoverResearch = inngest.createFunction(
       async () => {
         let count = 0;
 
-        // Process in small batches to avoid overwhelming the database.
-        for (let i = 0; i < exhaustedRuns.length; i += 5) {
-          const batch = exhaustedRuns.slice(i, i + 5);
-
-          await Promise.all(
-            batch.map((run) =>
-              finalizeResearchRun(
-                run.researchRunId,
-                run.webStatus
-              )
-            )
+        // Finalize sequentially to protect the shared database pool.
+        for (const run of exhaustedRuns) {
+          await finalizeResearchRun(
+            run.researchRunId,
+            run.webStatus
           );
 
-          count += batch.length;
+          count += 1;
         }
 
         return count;
@@ -115,7 +109,7 @@ export const processMemory = inngest.createFunction(
     id: "process-memory",
     retries: 3,
     concurrency: {
-      limit: 3,
+      limit: 1,
       scope: "env",
       key: '"muninn-db"',
     },
