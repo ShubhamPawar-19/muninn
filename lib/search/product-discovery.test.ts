@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  buildProductDiscoverySearchQuery,
   discoverProducts,
   researchDiscoveredProducts,
   researchVendors,
@@ -393,6 +394,38 @@ test("does not accept a vendor name appearing only in a URL path", () => {
   );
 });
 
+test("does not classify third-party domains matching generic vendor-name tokens as vendor-owned", () => {
+  const vendor = {
+    name: "Salesforce Real Estate Cloud",
+    reason: "Real estate CRM platform",
+  };
+
+  const thirdPartyResults = [
+    {
+      title: "Salesforce Calculator",
+      url: "https://cloudpricecalculators.com/salesforce-calculator",
+      content: "Salesforce pricing calculator",
+      score: 0.9,
+      publishedDate: null,
+    },
+    {
+      title: "Salesforce Real Estate CRM",
+      url: "https://www.itechcloudsolution.com/blogs/what-is-salesforce-real-estate-crm-features-benefits",
+      content: "Salesforce real estate CRM features and benefits",
+      score: 0.9,
+      publishedDate: null,
+    },
+  ];
+
+  for (const result of thirdPartyResults) {
+    assert.equal(
+      isLikelyOfficialVendorResult(vendor, result),
+      false,
+      `Unexpected vendor-owned classification for ${result.url}`
+    );
+  }
+});
+
 test("returns only curated official domains for known vendors", () => {
   assert.deepEqual(
     getOfficialVendorDomains({
@@ -600,4 +633,135 @@ test("does not trigger product discovery for general comparisons", () => {
     ),
     false
   );
+});
+
+test("recognizes generic CRM product discovery requests", () => {
+  const queries = [
+    "Research CRM software",
+    "Find CRM software",
+    "Search for CRM",
+    "Research the top CRM platforms",
+    "Find 5 CRMs for real estate agencies",
+  ];
+
+  for (const query of queries) {
+    assert.equal(
+      isProductDiscoveryQuery(query),
+      true,
+      `Expected product discovery for: ${query}`
+    );
+  }
+});
+
+test("does not trigger product discovery for named-vendor comparisons", () => {
+  assert.equal(
+    isProductDiscoveryQuery("Compare HubSpot and Salesforce"),
+    false
+  );
+});
+
+test("builds a concise discovery query from a detailed CRM research request", () => {
+  const originalQuery = `
+Research and shortlist 5 CRM platforms suitable for a 20-person real estate sales team.
+
+Evaluate each platform on:
+1. Lead and contact management
+2. Lead assignment and follow-up automation
+3. WhatsApp integration
+4. Sales pipeline management
+5. Pricing, including billing interval and per-user costs
+6. User limits and relevant plan restrictions
+
+Prioritize official vendor documentation and pricing pages. Include source URLs and distinguish verified facts from information that could not be confirmed. Do not invent missing information.
+`;
+
+  const searchQuery =
+    buildProductDiscoverySearchQuery(originalQuery);
+
+  const normalized = searchQuery.toLowerCase();
+
+  assert.ok(searchQuery.length <= 500);
+  assert.ok(normalized.includes("crm platforms"));
+  assert.ok(normalized.includes("20-person real estate sales team"));
+  assert.ok(normalized.includes("lead and contact management"));
+  assert.ok(normalized.includes("follow-up automation"));
+  assert.ok(normalized.includes("whatsapp integration"));
+  assert.ok(normalized.includes("sales pipeline management"));
+  assert.ok(normalized.includes("billing interval"));
+  assert.ok(normalized.includes("user limits"));
+  assert.ok(normalized.includes("official vendor documentation"));
+
+  assert.ok(!normalized.includes("include source urls"));
+  assert.ok(!normalized.includes("do not invent"));
+});
+
+test("rejects a discovery query that cannot be reduced below the provider limit", () => {
+  const longQuery = "CRM " + "important requirement ".repeat(30);
+
+  assert.throws(
+    () => buildProductDiscoverySearchQuery(longQuery),
+    /exceeds 500 characters/
+  );
+});
+
+test("uses the compact search query but preserves the original LLM request", async () => {
+  const originalQuery = `
+Research and shortlist 5 CRM platforms suitable for a 20-person real estate sales team.
+
+Evaluate each platform on:
+1. Lead and contact management
+2. WhatsApp integration
+
+Prioritize official vendor documentation and pricing pages.
+`;
+
+  let capturedSearchQuery = "";
+  let capturedLlmMessages: Array<{
+    role: string;
+    content: string;
+  }> = [];
+
+  const provider: WebSearchProvider = {
+    async search(input) {
+      capturedSearchQuery = input.query;
+
+      return {
+        query: input.query,
+        results,
+        responseTime: 0.2,
+      };
+    },
+  };
+
+  const llmProvider: LLMProvider = {
+    async chat(input) {
+      capturedLlmMessages = input.messages as typeof capturedLlmMessages;
+
+      return {
+        content: JSON.stringify({
+          vendors: [
+            { name: "HubSpot", reason: "CRM platform" },
+          ],
+        }),
+        model: "test-model",
+        done: true,
+      };
+    },
+  };
+
+  await discoverProducts({
+    query: originalQuery,
+    searchProvider: provider,
+    llmProvider,
+  });
+
+  assert.ok(capturedSearchQuery.length <= 500);
+  assert.notEqual(capturedSearchQuery, originalQuery.trim());
+
+  const userMessage = capturedLlmMessages.find(
+    (message) => message.role === "user"
+  );
+
+  assert.ok(userMessage);
+  assert.ok(userMessage.content.includes(originalQuery.trim()));
 });

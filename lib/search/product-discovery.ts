@@ -166,40 +166,63 @@ export function isLikelyOfficialVendorResult(
     vendor: DiscoveredVendor,
     result: WebSearchResult
 ): boolean {
-    const knownDomains = getOfficialVendorDomains(vendor);
-
-    if (knownDomains.length > 0) {
-        return hasCuratedOfficialDomainMatch(vendor, result);
-    }
-
-    let hostname: string;
-
-    try {
-        const url = new URL(result.url);
-
-        if (url.protocol !== "http:" && url.protocol !== "https:") {
-            return false;
-        }
-
-        hostname = url.hostname
-            .toLowerCase()
-            .replace(/^www\./, "");
-    } catch {
-        return false;
-    }
-
-    const vendorTokens = normalizeVendorName(vendor.name)
-        .split(" ")
-        .filter((token) => token.length >= 4);
-
-    if (vendorTokens.length === 0) {
-        return false;
-    }
-
-    return vendorTokens.some((token) =>
-        hostname.includes(token)
-    );
+    return hasCuratedOfficialDomainMatch(vendor, result);
 }
+
+const MAX_DISCOVERY_QUERY_LENGTH = 500;
+
+/**
+ * Removes instructions intended for the final answer and formatting
+ * that does not help identify relevant products in web search.
+ *
+ * The original request must still be passed to the extraction LLM.
+ */
+export function buildProductDiscoverySearchQuery(
+    query: string
+): string {
+    const clauses = query
+        .split(/\r?\n/)
+        .flatMap((line) => {
+            const normalizedLine = line
+                .trim()
+                .replace(/^\d+[.)]\s*/, "");
+
+            if (!normalizedLine) return [];
+
+            return normalizedLine
+                .split(/(?<=[.!?])\s+/)
+                .map((clause) => clause.trim())
+                .filter(Boolean);
+        })
+        .filter((clause) => {
+            const normalized = clause.toLowerCase();
+
+            return !(
+                normalized.startsWith("evaluate each platform on") ||
+                normalized.startsWith("include source urls") ||
+                normalized.startsWith("distinguish verified facts") ||
+                normalized.startsWith("do not invent")
+            );
+        });
+
+    const searchQuery = clauses.join("; ");
+
+    if (!searchQuery) {
+        throw new Error(
+            "Could not build a product discovery search query."
+        );
+    }
+
+    if (searchQuery.length > MAX_DISCOVERY_QUERY_LENGTH) {
+        throw new Error(
+            `Product discovery search query exceeds ${MAX_DISCOVERY_QUERY_LENGTH} characters after normalization (${searchQuery.length}).`
+        );
+    }
+
+    return searchQuery;
+}
+
+
 
 export async function discoverProducts({
     query,
@@ -209,8 +232,10 @@ export async function discoverProducts({
     let discoveryResponse;
 
     try {
+        const searchQuery = buildProductDiscoverySearchQuery(query);
+
         discoveryResponse = await searchProvider.search({
-            query,
+            query: searchQuery,
             maxResults: 10,
         });
     } catch {
@@ -608,8 +633,14 @@ const PRODUCT_DISCOVERY_PATTERNS = [
     /\brecommend\b/i,
     /\btop\s+\d+\b/i,
     /\bbest\s+\d+\b/i,
-    /\b(?:research|compare|evaluate)\b[\s\S]{0,100}\b(?:\d+|one|two|three|four|five)\b[\s\S]{0,60}\b(?:crm|tools|products|platforms|services|apps)\b/i,
-    /\bfind\s+\d+\s+(?:tools|products|platforms|services|apps)\b/i,
+
+    // Explicit category discovery.
+    /\b(?:research|find|search\s+for|look\s+for|discover|explore)\b[\s\S]{0,80}\b(?:crm|crms|software|tools|products|platforms|services|apps)\b/i,
+
+    // Numbered product comparisons and evaluations.
+    /\b(?:research|compare|evaluate)\b[\s\S]{0,100}\b(?:\d+|one|two|three|four|five)\b[\s\S]{0,60}\b(?:crm|crms|tools|products|platforms|services|apps)\b/i,
+
+    /\bfind\s+\d+\s+(?:crms|tools|products|platforms|services|apps)\b/i,
 ];
 
 export function isProductDiscoveryQuery(query: string): boolean {
