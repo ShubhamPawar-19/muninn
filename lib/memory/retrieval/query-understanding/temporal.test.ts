@@ -76,6 +76,56 @@ describe("parseTemporalConstraint", () => {
     );
   });
 
+  it("resolves bare Monday to its most recent occurrence", () => {
+  assert.deepEqual(
+    parseTemporalConstraint("On Monday we shortlisted CRM tools", options),
+    {
+      startDate: "2026-11-23",
+      endDate: "2026-11-24",
+      originalExpression: "monday",
+    }
+  );
+});
+
+it("resolves the current weekday to today", () => {
+  assert.deepEqual(
+    parseTemporalConstraint(
+      "What happened on Friday?",
+      options
+    ),
+    {
+      startDate: "2026-11-27",
+      endDate: "2026-11-28",
+      originalExpression: "friday",
+    }
+  );
+});
+
+it("resolves last Monday to the most recent Monday", () => {
+  assert.deepEqual(
+    parseTemporalConstraint("What happened last Monday?", options),
+    {
+      startDate: "2026-11-23",
+      endDate: "2026-11-24",
+      originalExpression: "last monday",
+    }
+  );
+});
+
+it("resolves last Monday to the previous week when today is Monday", () => {
+  assert.deepEqual(
+    parseTemporalConstraint("What happened last Monday?", {
+      referenceDate: new Date("2026-11-30T12:00:00.000Z"),
+      timeZone: "Asia/Kolkata",
+    }),
+    {
+      startDate: "2026-11-23",
+      endDate: "2026-11-24",
+      originalExpression: "last monday",
+    }
+  );
+});
+
   it("returns null when no supported date expression exists", () => {
     assert.equal(
       parseTemporalConstraint("What did I decide about PostgreSQL?", options),

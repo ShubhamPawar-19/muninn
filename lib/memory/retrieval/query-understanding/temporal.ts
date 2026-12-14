@@ -226,6 +226,22 @@ export function parseTemporalConstraint(
     );
   }
 
+  const bareWeekdayMatch = normalized.match(
+    /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/
+  );
+
+  if (bareWeekdayMatch) {
+    const targetDay = WEEKDAYS[bareWeekdayMatch[1]];
+    const difference = (dayOfWeek(today) - targetDay + 7) % 7;
+    const targetDate = addDays(today, -difference);
+
+    return createConstraint(
+      targetDate,
+      addDays(targetDate, 1),
+      bareWeekdayMatch[0]
+    );
+  }
+
   const explicitDate = parseExplicitDate(normalized, today);
 
   if (explicitDate) {

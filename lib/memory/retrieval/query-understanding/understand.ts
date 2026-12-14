@@ -24,9 +24,9 @@ const STOP_WORDS = new Set([
 ]);
 
 const ENTITY_STOP_WORDS = new Set([
-    "what", "when", "where", "who", "why", "how",
-    "which", "tell", "show", "find", "explain",
-    "research",
+  "what", "when", "where", "who", "why", "how",
+  "which", "tell", "show", "find", "explain",
+  "research",
 ]);
 
 const TEMPORAL_PHRASES = [
@@ -34,6 +34,7 @@ const TEMPORAL_PHRASES = [
   /\byesterday\b/gi,
   /\blast week\b/gi,
   /\blast month\b/gi,
+  /\b(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/gi,
   /\blast\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/gi,
   /\b\d{1,2}\s+(january|february|march|april|may|june|july|august|september|october|november|december)(?:\s+\d{4})?\b/gi,
   /\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{1,2}(?:,?\s+\d{4})?\b/gi,
@@ -143,7 +144,8 @@ function extractEntities(query: string): string[] {
           .map((entity) => entity.trim())
           .filter(
             (entity) =>
-              !ENTITY_STOP_WORDS.has(entity.toLowerCase())
+              !ENTITY_STOP_WORDS.has(entity.toLowerCase()) &&
+              !STOP_WORDS.has(entity.toLowerCase())
           )
       ),
     ]
@@ -191,7 +193,7 @@ function determineRequiredSources(
 
   const personalUpdatePatterns = [
     /^\s*i(?:'m| am| prefer| use| work| built| decided| want to)\b/i,
-/^\s*my\s+(?:goal|preference|plan|project)\s+is\b/i,
+    /^\s*my\s+(?:goal|preference|plan|project)\s+is\b/i,
   ];
 
   const isPersonalUpdate = personalUpdatePatterns.some((pattern) =>

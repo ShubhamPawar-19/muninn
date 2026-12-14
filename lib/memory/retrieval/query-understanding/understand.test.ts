@@ -274,3 +274,41 @@ test("recognizes questions about the user's project stack", () => {
   assert.equal(result.requiredSources.conversations, true);
   assert.equal(result.requiredSources.web, false);
 });
+
+test("removes bare weekdays from search terms", () => {
+  const result = understandQuery(
+    "On Monday we shortlisted CRM tools. Has pricing changed?",
+    OPTIONS
+  );
+
+  assert.ok(!result.searchTerms.includes("monday"));
+  assert.ok(result.searchTerms.includes("crm"));
+  assert.ok(result.searchTerms.includes("pricing"));
+
+  assert.deepEqual(result.temporalConstraint, {
+    startDate: "2026-11-23",
+    endDate: "2026-11-24",
+    originalExpression: "monday",
+  });
+});
+
+test("does not extract temporal phrases or question words as entities", () => {
+  const result = understandQuery(
+    "On Monday we shortlisted CRM tools. Has any of them changed pricing?",
+    OPTIONS
+  );
+
+  assert.ok(!result.entities.includes("On Monday"));
+  assert.ok(!result.entities.includes("On"));
+  assert.ok(!result.entities.includes("Has"));
+});
+
+test("preserves named technical entities after temporal cleanup", () => {
+  const result = understandQuery(
+    "What did I ask about PostgreSQL last Tuesday?",
+    OPTIONS
+  );
+
+  assert.ok(result.entities.includes("PostgreSQL"));
+  assert.ok(!result.entities.includes("Tuesday"));
+});
