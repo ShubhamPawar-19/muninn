@@ -21,7 +21,7 @@ import {
     isProductDiscoveryQuery,
 } from "@/lib/search/product-discovery";
 import { rankWebResults } from "@/lib/search/ranking";
-
+import { buildResearchBrief } from "@/lib/research/brief/builder";
 import type {
     RetrieveContextInput,
     RetrieveContextResult,
@@ -295,6 +295,9 @@ export async function retrieveContext(
         referenceDate: input.referenceDate,
         timeZone: input.timeZone,
     });
+
+    const researchBrief = buildResearchBrief(input.query);
+
     const plannedWebQuery = planWebSearchQuery(understanding);
 
     const shouldRunProductDiscovery =
@@ -418,6 +421,7 @@ export async function retrieveContext(
                             vendors: discovery.vendors,
                             intent: getVendorResearchIntent(discoveryResearchDimensions),
                             dimensions: discoveryResearchDimensions,
+                            researchBrief,
                             searchProvider,
                         });
 
@@ -551,6 +555,7 @@ export async function retrieveContext(
                             vendors: [vendor],
                             intent: getVendorResearchIntent(vendorResearchDimensions),
                             dimensions: vendorResearchDimensions,
+                            researchBrief,
                             searchProvider,
                         });
 

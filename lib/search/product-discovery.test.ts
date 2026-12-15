@@ -1,4 +1,4 @@
-
+import type { ResearchBrief } from "@/lib/research/brief/types";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
@@ -764,4 +764,60 @@ Prioritize official vendor documentation and pricing pages.
 
   assert.ok(userMessage);
   assert.ok(userMessage.content.includes(originalQuery.trim()));
+});
+
+test("includes explicit research requirements and business context in feature queries", async () => {
+  const calls: string[] = [];
+
+  const provider: WebSearchProvider = {
+    async search(input) {
+      calls.push(input.query);
+
+      return {
+        query: input.query,
+        results: [],
+        responseTime: 0.1,
+      };
+    },
+  };
+
+  const researchBrief: ResearchBrief = {
+    originalQuery:
+      "Research and compare three CRM products for a 20-person real estate sales team. Focus on WhatsApp integration, lead assignment, follow-up automation, pricing, and user limits.",
+    category: "CRM",
+    requestedProductCount: 3,
+    teamSize: 20,
+    requirements: [
+      "WhatsApp integration",
+      "lead assignment",
+      "follow-up automation",
+    ],
+    researchDimensions: [
+      "PRICING",
+      "FEATURES",
+      "USER_LIMITS",
+    ],
+  };
+
+  await researchVendors({
+    vendors: [
+      { name: "Pipedrive", reason: "Sales CRM" },
+    ],
+    intent: "GENERAL",
+    dimensions: ["FEATURES"],
+    researchBrief,
+    searchProvider: provider,
+  });
+
+  assert.equal(calls.length, 1);
+
+  const query = calls[0].toLowerCase();
+
+  assert.ok(query.includes("crm"));
+  assert.ok(query.includes("real estate"));
+  assert.ok(query.includes("20"));
+
+  assert.ok(query.includes("whatsapp integration"));
+  assert.ok(query.includes("lead assignment"));
+  assert.ok(query.includes("follow-up automation"));
 });

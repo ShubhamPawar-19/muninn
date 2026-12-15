@@ -7,7 +7,7 @@ import type {
     WebSearchProvider,
     WebSearchResult,
 } from "./types";
-
+import type { ResearchBrief } from "@/lib/research/brief/types";
 export type VendorResearchDimension = ResearchDimension;
 
 export interface ProductDiscoveryResult {
@@ -40,6 +40,7 @@ interface ResearchVendorsInput {
     vendors: DiscoveredVendor[];
     intent: VendorResearchIntent;
     dimensions?: VendorResearchDimension[];
+    researchBrief?: ResearchBrief;
     searchProvider: WebSearchProvider;
 }
 
@@ -339,23 +340,71 @@ Content: ${result.content}
     };
 }
 
+function extractBusinessContext(
+    researchBrief?: ResearchBrief
+): string | null {
+    if (!researchBrief) return null;
+
+    const match = researchBrief.originalQuery.match(
+        /\b(?:for|within|across)\s+(?:a|an|the)?\s*(?:\d+[- ]person\s+)?(.+?)\s+(?:team|business|company|organization)\b/i
+    );
+
+    return match?.[1]?.trim() || null;
+}
+
 function buildVendorResearchQuery(
     vendor: DiscoveredVendor,
-    dimension: VendorResearchDimension
+    dimension: VendorResearchDimension,
+    researchBrief?: ResearchBrief
 ): string {
-    switch (dimension) {
-        case "PRICING":
-            return `"${vendor.name}" official pricing plans monthly billing per-seat cost`;
+    const baseQuery = (() => {
+        switch (dimension) {
+            case "PRICING":
+                return `"${vendor.name}" official pricing plans monthly billing per-seat cost`;
 
-        case "FEATURES":
-            return `"${vendor.name}" official CRM features plan feature comparison`;
+            case "FEATURES":
+                return `"${vendor.name}" official CRM features plan feature comparison`;
 
-        case "USER_LIMITS":
-            return `"${vendor.name}" official CRM user seat contact record usage limits`;
+            case "USER_LIMITS":
+                return `"${vendor.name}" official CRM user seat contact record usage limits`;
 
-        case "RESTRICTIONS":
-            return `"${vendor.name}" official CRM plan restrictions limitations add-ons feature availability`;
+            case "RESTRICTIONS":
+                return `"${vendor.name}" official CRM plan restrictions limitations add-ons feature availability`;
+        }
+    })();
+
+    if (!researchBrief) {
+        return baseQuery;
     }
+
+    const context: string[] = [];
+
+    if (researchBrief.category) {
+        context.push(researchBrief.category);
+    }
+
+    const businessContext = extractBusinessContext(researchBrief);
+
+    if (businessContext) {
+        context.push(businessContext);
+    }
+
+    if (researchBrief.teamSize) {
+        context.push(`${researchBrief.teamSize} users`);
+    }
+
+    if (
+        dimension === "FEATURES" ||
+        dimension === "RESTRICTIONS"
+    ) {
+        context.push(...researchBrief.requirements);
+    }
+
+    const uniqueContext = [...new Set(context)];
+
+    return uniqueContext.length > 0
+        ? `${baseQuery} ${uniqueContext.join(" ")}`
+        : baseQuery;
 }
 
 function resolveResearchDimensions(
@@ -450,6 +499,7 @@ export async function researchVendors({
     vendors,
     intent,
     dimensions,
+    researchBrief,
     searchProvider,
 }: ResearchVendorsInput): Promise<VendorResearchResult[]> {
     const uniqueVendors = new Map<string, DiscoveredVendor>();
@@ -480,7 +530,11 @@ export async function researchVendors({
             let hasResponseTime = false;
 
             for (const dimension of researchDimensions) {
-                const query = buildVendorResearchQuery(vendor, dimension);
+                const query = buildVendorResearchQuery(
+                    vendor,
+                    dimension,
+                    researchBrief
+                );
 
                 let searchBatch: SearchBatchResult;
 

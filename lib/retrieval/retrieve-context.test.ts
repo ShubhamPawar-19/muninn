@@ -1,7 +1,7 @@
 
 import assert from "node:assert/strict";
 import test from "node:test";
-
+import type { ResearchBrief } from "@/lib/research/brief/types";
 import { MessageRole, MemoryType } from "@prisma/client";
 import type { WebSearchProvider } from "@/lib/search/types";
 import { prisma } from "@/lib/prisma";
@@ -911,4 +911,64 @@ test("uses general web search for named-vendor comparisons", async () => {
   assert.equal(searchCalled, true);
   assert.equal(discoveryCalled, false);
   assert.equal(vendorResearchCalled, false);
+});
+
+test("passes the original research brief into vendor research", async () => {
+    const query =
+        "Research and compare three CRM products for a 20-person real estate sales team. Focus on WhatsApp integration, lead assignment, follow-up automation, pricing, and user limits.";
+
+    let receivedBrief: ResearchBrief | undefined;
+
+    // Use the same successful discovery and retrieval fixtures
+    // as the existing product discovery integration tests.
+
+    await retrieveContext(
+        {
+            userId: "nonexistent-user",
+            query,
+            referenceDate: new Date("2026-12-13T10:00:00.000Z"),
+            timeZone: "Asia/Kolkata",
+            currentMessageId: "test-current-message",
+        },
+        {
+            // Reuse the existing successful webSearchProvider fixture.
+            // Return a successful discovery result with at least one vendor.
+            // Other required dependencies can use the existing test setup.
+
+            vendorResearcher: async (input) => {
+                receivedBrief = input.researchBrief;
+
+                return [];
+            },
+        }
+    );
+
+    assert.ok(receivedBrief);
+    assert.equal(receivedBrief.originalQuery, query);
+    assert.equal(receivedBrief.category, "CRM");
+    assert.equal(receivedBrief.requestedProductCount, 3);
+    assert.equal(receivedBrief.teamSize, 20);
+
+    assert.ok(
+        receivedBrief.requirements.some((item) =>
+            /WhatsApp integration/i.test(item)
+        )
+    );
+
+    assert.ok(
+        receivedBrief.requirements.some((item) =>
+            /lead assignment/i.test(item)
+        )
+    );
+
+    assert.ok(
+        receivedBrief.requirements.some((item) =>
+            /follow-up automation/i.test(item)
+        )
+    );
+
+    assert.deepEqual(receivedBrief.researchDimensions, [
+        "PRICING",
+        "USER_LIMITS",
+    ]);
 });
