@@ -168,35 +168,17 @@ const NON_VENDOR_ENTITY_NAMES = new Set([
 ]);
 
 function getProductResearchDimensions(
-    query: string
+    researchBrief: ReturnType<typeof buildResearchBrief>
 ): VendorResearchDimension[] {
-    const dimensions: VendorResearchDimension[] = [];
+    const dimensions = new Set<VendorResearchDimension>(
+        researchBrief.researchDimensions
+    );
 
-    if (/\b(pricing|price|cost|billing|plans?)\b/i.test(query)) {
-        dimensions.push("PRICING");
+    if (researchBrief.requirements.length > 0) {
+        dimensions.add("FEATURES");
     }
 
-    if (/\b(features?|capabilities)\b/i.test(query)) {
-        dimensions.push("FEATURES");
-    }
-
-    if (
-        /\b(user limits?|seat limits?|number of users|team size|contact limits?|record limits?|usage limits?)\b/i.test(
-            query
-        )
-    ) {
-        dimensions.push("USER_LIMITS");
-    }
-
-    if (
-        /\b(restrictions?|limitations?|constraints?|add-ons?|feature availability)\b/i.test(
-            query
-        )
-    ) {
-        dimensions.push("RESTRICTIONS");
-    }
-
-    return dimensions;
+    return [...dimensions];
 }
 
 function getVendorResearchIntent(
@@ -236,26 +218,33 @@ function resolveDirectVendor(
         .replace(/[^a-z0-9]+/g, " ");
 
     for (const entity of entities) {
-        const normalized = entity
-            .toLowerCase()
-            .replace(/[^a-z0-9]+/g, " ")
-            .trim();
+    const candidateName = entity
+        .replace(
+            /^(does|do|did|is|are|was|were|can|could|will|would|has|have|had)\s+/i,
+            ""
+        )
+        .trim();
 
-        if (!normalized || NON_VENDOR_ENTITY_NAMES.has(normalized)) {
-            continue;
-        }
+    const normalized = candidateName
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, " ")
+        .trim();
 
-        if (NON_VENDOR_ENTITY_NAMES.has(normalized.split(" ")[0])) {
-            continue;
-        }
-
-        if (evidence.includes(normalized)) {
-            return {
-                name: entity,
-                reason: "Named in the user query and supported by initial search evidence.",
-            };
-        }
+    if (!normalized || NON_VENDOR_ENTITY_NAMES.has(normalized)) {
+        continue;
     }
+
+    if (NON_VENDOR_ENTITY_NAMES.has(normalized.split(" ")[0])) {
+        continue;
+    }
+
+    if (evidence.includes(normalized)) {
+        return {
+            name: candidateName,
+            reason: "Named in the user query and supported by initial search evidence.",
+        };
+    }
+}
 
     return null;
 }
@@ -410,7 +399,7 @@ export async function retrieveContext(
                     }
 
                     const discoveryResearchDimensions =
-                        getProductResearchDimensions(input.query);
+                        getProductResearchDimensions(researchBrief);
 
                     const vendorResearch = dependencies.productResearcher
                         ? await productResearcher(
@@ -541,7 +530,7 @@ export async function retrieveContext(
 
             // Direct vendor research reuses the shared vendor research pipeline.
             const vendorResearchDimensions =
-                getProductResearchDimensions(input.query);
+                getProductResearchDimensions(researchBrief);
 
             if (vendorResearchDimensions.length > 0) {
                 const vendor = resolveDirectVendor(

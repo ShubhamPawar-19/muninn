@@ -83,3 +83,48 @@ test("routes direct vendor pricing questions through shared vendor research", as
         )
     );
 });
+
+test("runs vendor research for explicit feature requirements without dimension keywords", async () => {
+    const generalResult: WebSearchResult = {
+        title: "HubSpot CRM",
+        url: "https://example.com/hubspot",
+        content: "HubSpot CRM supports sales teams.",
+        score: 0.9,
+        publishedDate: null,
+    };
+
+    const provider: WebSearchProvider = {
+        async search(input) {
+            return {
+                query: input.query,
+                results: [generalResult],
+                responseTime: 0.2,
+            };
+        },
+    };
+
+    let researchCalled = false;
+    let receivedDimensions: string[] | undefined;
+
+    await retrieveContext(
+        {
+            userId: "nonexistent-user",
+            query: "Does HubSpot CRM support WhatsApp integration, lead assignment, and follow-up automation?",
+            referenceDate: new Date("2026-12-15T10:00:00.000Z"),
+            timeZone: "Asia/Kolkata",
+            currentMessageId: "test-current-message",
+        },
+        {
+            webSearchProvider: provider,
+            vendorResearcher: async ({ dimensions }) => {
+                researchCalled = true;
+                receivedDimensions = dimensions;
+
+                return [];
+            },
+        }
+    );
+
+    assert.equal(researchCalled, true);
+    assert.ok(receivedDimensions?.includes("FEATURES"));
+});
